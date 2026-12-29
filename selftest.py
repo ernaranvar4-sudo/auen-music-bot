@@ -86,6 +86,12 @@ def main():
     if not (parsed and not plain and exact):
         ok = False
 
+    similar = bot.find_similar_song(found.get("Кино группа крови", []), "Кино", "Жоқ ән аты")
+    out("   ұқсас ән сынағы («Кино — Жоқ ән аты»): "
+        + (bot.button_label(similar) if similar else "табылмады"))
+    if not similar:
+        ok = False
+
     query = QUERIES[-1]
     results = found.get(query) or search_songs(query)
     index = next(

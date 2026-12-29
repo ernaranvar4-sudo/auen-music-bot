@@ -240,6 +240,24 @@ def find_exact_song(results: list, artist: str, song: str):
 
 
 NOT_FOUND_LINE = "Сіз жазған әнді таппадым, ол ән бұл қатарда жоқ"
+CLOSE_LINE = "Сіздің әніңіз табылмады"
+
+
+def find_similar_song(results: list, artist: str, song: str):
+    """The closest song when the exact one is missing: same artist first, then a like title."""
+    target = _norm(song)
+    best, best_score = None, 0.0
+    for candidate in results:
+        title_score = _same_song(target, _norm(candidate["song"]))
+        if _artist_similar(artist, candidate.get("artist", "")):
+            score = 1.0 + title_score
+        elif title_score >= 0.8:
+            score = 0.5 + title_score
+        else:
+            continue
+        if score > best_score:
+            best, best_score = candidate, score
+    return best
 
 
 def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
@@ -256,10 +274,12 @@ def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
         send_song(chat_id, sid, 0, message_id)
         return
 
-    # Not there: say exactly that, then give the same artist's other songs.
+    # Not the exact song: say so, then send the closest one there is.
     others = [c for c in search_songs(artist, artist=artist)
               if _artist_similar(artist, c.get("artist", ""))]
-    if not others:
+    combined = results + [c for c in others if c["id"] not in {r["id"] for r in results}]
+    similar = find_similar_song(combined, artist, song)
+    if not similar:
         text = NOT_FOUND_LINE
         if message_id:
             edit_message_text(chat_id, message_id, text)
@@ -267,12 +287,14 @@ def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
             send_message(chat_id, text)
         return
 
-    sid = storage.new_session(chat_id, artist, others)
-    session = {"sid": sid, "query": artist, "results": others}
-    header = f"{NOT_FOUND_LINE}\n\n«{artist}» орындаушысының өлеңдері: {len(others)}\nТыңдайтыныңды таңда 👇"
-    text, markup = results_view(session, 0, header=header)
-    if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
-        send_message(chat_id, text, reply_markup=markup)
+    note = f"{CLOSE_LINE}\n\nОған ұқсас ән: {button_label(similar)}"
+    if message_id:
+        edit_message_text(chat_id, message_id, note)
+    else:
+        send_message(chat_id, note)
+    ordered = [similar] + [item for item in combined if item["id"] != similar["id"]]
+    sid = storage.new_session(chat_id, f"{artist} - {song}", ordered)
+    send_song(chat_id, sid, 0, None)
 
 
 # --- sending the song ------------------------------------------------------
