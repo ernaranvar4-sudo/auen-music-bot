@@ -243,21 +243,9 @@ NOT_FOUND_LINE = "Сіз жазған әнді таппадым, ол ән бұ�
 CLOSE_LINE = "Сіздің әніңіз табылмады"
 
 
-def find_similar_song(results: list, artist: str, song: str):
-    """The closest song when the exact one is missing: same artist first, then a like title."""
-    target = _norm(song)
-    best, best_score = None, 0.0
-    for candidate in results:
-        title_score = _same_song(target, _norm(candidate["song"]))
-        if _artist_similar(artist, candidate.get("artist", "")):
-            score = 1.0 + title_score
-        elif title_score >= 0.8:
-            score = 0.5 + title_score
-        else:
-            continue
-        if score > best_score:
-            best, best_score = candidate, score
-    return best
+def artist_songs(results: list, artist: str):
+    """Only the songs this artist sings."""
+    return [c for c in results if _artist_similar(artist, c.get("artist", ""))]
 
 
 def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
@@ -274,12 +262,14 @@ def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
         send_song(chat_id, sid, 0, message_id)
         return
 
-    # Not the exact song: say so, then send the closest one there is.
-    others = [c for c in search_songs(artist, artist=artist)
-              if _artist_similar(artist, c.get("artist", ""))]
-    combined = results + [c for c in others if c["id"] not in {r["id"] for r in results}]
-    similar = find_similar_song(combined, artist, song)
-    if not similar:
+    # Not the exact song: finish the whole search first, then say it once and give the
+    # same artist's songs, the closest title first.
+    mine = artist_songs(results, artist)
+    if len(mine) < config.PAGE_SIZE:
+        seen = {item["id"] for item in mine}
+        mine += [c for c in artist_songs(search_songs(artist, artist=artist), artist)
+                 if c["id"] not in seen]
+    if not mine:
         text = NOT_FOUND_LINE
         if message_id:
             edit_message_text(chat_id, message_id, text)
@@ -287,14 +277,15 @@ def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
             send_message(chat_id, text)
         return
 
-    note = f"{CLOSE_LINE}\n\nОған ұқсас ән: {button_label(similar)}"
-    if message_id:
-        edit_message_text(chat_id, message_id, note)
-    else:
-        send_message(chat_id, note)
-    ordered = [similar] + [item for item in combined if item["id"] != similar["id"]]
-    sid = storage.new_session(chat_id, f"{artist} - {song}", ordered)
-    send_song(chat_id, sid, 0, None)
+    target = _norm(song)
+    mine.sort(key=lambda c: -_same_song(target, _norm(c["song"])))
+    sid = storage.new_session(chat_id, artist, mine)
+    session = {"sid": sid, "query": artist, "results": mine}
+    header = (f"{CLOSE_LINE}\n\n«{artist}» орындаушысының әндері: {len(mine)}\n"
+              "Тыңдайтыныңды таңда 👇")
+    text, markup = results_view(session, 0, header=header)
+    if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
+        send_message(chat_id, text, reply_markup=markup)
 
 
 # --- sending the song ------------------------------------------------------

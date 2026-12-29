@@ -86,10 +86,10 @@ def main():
     if not (parsed and not plain and exact):
         ok = False
 
-    similar = bot.find_similar_song(found.get("Кино группа крови", []), "Кино", "Жоқ ән аты")
-    out("   ұқсас ән сынағы («Кино — Жоқ ән аты»): "
-        + (bot.button_label(similar) if similar else "табылмады"))
-    if not similar:
+    kino = bot.artist_songs(found.get("Кино группа крови", []), "Кино")
+    out("   әншінің әндері сынағы («Кино — Жоқ ән аты»): "
+        + (f"{len(kino)} ән, мысалы {bot.button_label(kino[0])}" if kino else "табылмады"))
+    if not kino:
         ok = False
 
     query = QUERIES[-1]
