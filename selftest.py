@@ -1,4 +1,7 @@
-"""Self-check on a fresh machine: searches Kazakh, Russian and English queries, downloads one song, sends it to the admin."""
+"""Self-check on a fresh machine: searches Kazakh, Russian and English queries, downloads one song, sends it to the admin.
+
+Run it from the Actions tab (workflow "Self-test") or locally with `python selftest.py`.
+"""
 
 import time
 from datetime import datetime, timezone
