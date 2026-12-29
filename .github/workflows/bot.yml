@@ -49,6 +49,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/state.sh restore
 
+      - name: YouTube cookies
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          mkdir -p data
+          if [ -n "$YT_COOKIES" ]; then
+            printf '%s' "$YT_COOKIES" | base64 -d > data/yt_cookies.txt
+            echo "cookies loaded: $(wc -l < data/yt_cookies.txt) lines"
+          else
+            echo "no YT_COOKIES secret yet"
+          fi
+
       - name: Run the bot
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}

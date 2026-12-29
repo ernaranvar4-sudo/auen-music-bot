@@ -76,6 +76,16 @@ def _dir_lock(path: Path):
         return lock
 
 
+def _cookies_args():
+    """A YouTube account's cookies, when they were given: they pass the bot check."""
+    import os
+
+    for path in (os.environ.get("YT_COOKIES_FILE"), "data/yt_cookies.txt"):
+        if path and Path(path).is_file() and Path(path).stat().st_size > 0:
+            return ["--cookies", str(path)]
+    return []
+
+
 def _base_args():
     args = YTDLP + [
         "-f", "bestaudio/best",
@@ -84,7 +94,7 @@ def _base_args():
     ]
     if FFMPEG:
         args += ["--ffmpeg-location", str(Path(FFMPEG).parent)]
-    return args
+    return args + _cookies_args()
 
 
 def _run(cmd, timeout):
