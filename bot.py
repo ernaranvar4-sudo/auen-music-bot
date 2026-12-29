@@ -9,7 +9,7 @@ import config
 import storage
 import tgapi
 from audio import download_audio
-from search import _norm, search_songs
+from search import _norm, search_songs, search_soundcloud
 from tgapi import (
     answer_callback_query,
     edit_message_text,
@@ -130,24 +130,25 @@ def alternatives_for(candidate: dict, results: list, index: int):
     target = _norm(candidate["song"])
     seen = {candidate["id"]}
     alternatives = []
-    for position, other in enumerate(results):
-        if position == index or other["id"] in seen:
-            continue
-        if target and _norm(other["song"]) == target:
-            alternatives.append(other)
-            seen.add(other["id"])
-        if len(alternatives) >= 4:
-            break
-    if not alternatives:
-        fresh = search_songs(f"{candidate['artist']} {candidate['song']}".strip())
-        for other in fresh:
+
+    def take(pool, same_title=True):
+        for other in pool:
+            if len(alternatives) >= 4:
+                return
             if other["id"] in seen:
                 continue
-            if target and _norm(other["song"]) == target:
-                alternatives.append(other)
-                seen.add(other["id"])
-            if len(alternatives) >= 3:
-                break
+            if same_title and target and _norm(other["song"]) != target:
+                continue
+            alternatives.append(other)
+            seen.add(other["id"])
+
+    # SoundCloud first: YouTube often refuses to give its audio to a server.
+    take([other for other in results if other["source"] == "soundcloud"])
+    take(results)
+    if len(alternatives) < 3 and candidate.get("artist") and candidate.get("song"):
+        take(search_soundcloud(f"{candidate['artist']} {candidate['song']}".strip()))
+    if not alternatives and candidate.get("song"):
+        take(search_songs(candidate["song"]), same_title=False)
     return alternatives[:4]
 
 

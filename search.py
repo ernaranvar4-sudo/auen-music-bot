@@ -215,3 +215,22 @@ def search_songs(query: str):
 
     candidates.sort(key=lambda c: (_duration_class(c["duration"]), -c["score"]))
     return candidates[:MAX_RESULTS]
+
+
+def search_soundcloud(query: str, limit: int = 6):
+    """SoundCloud only — the fallback when YouTube refuses to give the audio."""
+    base = " ".join(query.split())
+    if not base:
+        return []
+    query_norm = _norm(base)
+    raw = []
+    for variant in build_variants(base)[:3]:
+        for item in _run_search(f"scsearch{limit}:{variant}"):
+            candidate = _entry("soundcloud", item)
+            if candidate:
+                raw.append(candidate)
+    candidates = _dedupe(raw)
+    for candidate in candidates:
+        candidate["score"] = _score(candidate, query_norm)
+    candidates.sort(key=lambda c: (_duration_class(c["duration"]), -c["score"]))
+    return candidates[:12]
