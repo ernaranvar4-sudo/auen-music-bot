@@ -1,0 +1,217 @@
+"""Find songs across several open sources and rank the candidates."""
+
+import difflib
+import json
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from translit import to_latin
+
+YTDLP = [sys.executable, "-m", "yt_dlp"]
+
+SEARCH_LIMIT = 8
+CALL_TIMEOUT = 28
+TOTAL_BUDGET = 70.0
+MAX_RESULTS = 60
+
+NOISE = (
+    "official", "officiel", "video", "audio", "lyrics", "lyric", "visualizer",
+    "клип", "премьера", "premiere", "hd", "hq", "4k", "mv", "music video",
+    "текст", "караоке", "karaoke", "audio only",
+)
+
+BRACKETS = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
+SPLIT = re.compile(r"\s+[-–—]\s+")
+
+
+def _norm(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text or "").lower()
+    text = "".join(ch if ch.isalnum() else " " for ch in text)
+    return " ".join(text.split())
+
+
+def _clean_title(title: str) -> str:
+    def drop(match):
+        inner = match.group(0).lower()
+        return " " if any(word in inner for word in NOISE) else match.group(0)
+
+    text = BRACKETS.sub(drop, title)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text.strip(" -–—|/")
+
+
+def _clean_artist(name: str) -> str:
+    text = " ".join((name or "").split())
+    for suffix in (" - Topic", "VEVO", "Official", "OFFICIAL", "Official Channel"):
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+    return text
+
+
+def _split_title(title: str, uploader: str):
+    clean = _clean_title(title)
+    parts = SPLIT.split(clean, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return _clean_artist(parts[0]), parts[1].strip()
+    return _clean_artist(uploader), clean.strip()
+
+
+def _entry(source: str, item: dict):
+    title = item.get("title") or ""
+    if not title:
+        return None
+    artist, song = _split_title(title, item.get("uploader") or item.get("channel") or "")
+    if not song:
+        return None
+    duration = item.get("duration")
+    if duration is not None:
+        try:
+            duration = int(round(float(duration)))
+        except (TypeError, ValueError):
+            duration = None
+    vid = str(item.get("id") or "")
+    url = item.get("webpage_url") or item.get("url") or ""
+    if url and not url.startswith("http"):
+        url = ""
+    if not url and vid and source in ("youtube", "youtube_music"):
+        url = f"https://www.youtube.com/watch?v={vid}"
+    if not url:
+        return None
+    return {
+        "id": f"{source}:{vid or url}",
+        "source": source,
+        "title": title,
+        "artist": artist,
+        "song": song,
+        "duration": duration,
+        "url": url,
+    }
+
+
+def build_variants(query: str):
+    """The same request in a few shapes: as typed, in Latin, and with usual song suffixes."""
+    base = " ".join(query.split())
+    variants = [base]
+    latin = to_latin(base)
+    if latin.lower() != base.lower():
+        variants.append(latin)
+    variants.append(f"{base} official audio")
+    variants.append(f"{base} lyrics")
+    variants.append(f"{base} song")
+    return variants[:5]
+
+
+def _source_tasks(variant: str):
+    encoded = urllib.parse.quote_plus(variant)
+    return [
+        ("youtube", f"ytsearch{SEARCH_LIMIT}:{variant}"),
+        ("youtube_music", f"https://music.youtube.com/search?q={encoded}"),
+        ("soundcloud", f"scsearch{SEARCH_LIMIT}:{variant}"),
+    ]
+
+
+def _run_search(query: str):
+    cmd = YTDLP + [
+        "-J", "--flat-playlist", "--no-warnings", "--ignore-errors",
+        "--socket-timeout", "12", "--retries", "1", query,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
+    except Exception:
+        return []
+    if not proc.stdout.strip():
+        return []
+    try:
+        data = json.loads(proc.stdout)
+    except Exception:
+        return []
+    entries = data.get("entries") or []
+    return [item for item in entries if isinstance(item, dict)]
+
+
+def _score(candidate: dict, query_norm: str) -> float:
+    text = _norm(candidate["artist"] + " " + candidate["song"])
+    score = difflib.SequenceMatcher(None, text, query_norm).ratio() * 3.0
+    if query_norm and query_norm in text:
+        score += 1.0
+    tokens = query_norm.split()
+    if tokens:
+        words = text.split()
+        hits = sum(1 for token in tokens if token in words)
+        score += 2.0 * hits / len(tokens)
+    if candidate["source"] == "youtube_music":
+        score += 0.3
+    elif candidate["source"] == "soundcloud":
+        score += 0.1
+    return score
+
+
+def _duration_class(duration) -> int:
+    """Short songs first, then medium, then unknown, then the very long ones."""
+    if duration is None:
+        return 2
+    if duration < 20:
+        return 4
+    if duration <= 480:
+        return 0
+    if duration <= 900:
+        return 1
+    return 3
+
+
+def _dedupe(candidates):
+    kept, keys, texts = [], set(), []
+    for candidate in candidates:
+        key = _norm(candidate["artist"]) + "|" + _norm(candidate["song"])
+        if key in keys:
+            continue
+        text = _norm(candidate["artist"] + " " + candidate["song"])
+        if any(difflib.SequenceMatcher(None, text, seen).ratio() > 0.92 for seen in texts):
+            continue
+        keys.add(key)
+        texts.append(text)
+        kept.append(candidate)
+    return kept
+
+
+def search_songs(query: str):
+    """Search every source with every variant and return the best candidates first."""
+    base = " ".join(query.split())
+    if not base:
+        return []
+    query_norm = _norm(base)
+
+    tasks = []
+    for variant in build_variants(base):
+        tasks.extend(_source_tasks(variant))
+
+    raw = []
+    pool = ThreadPoolExecutor(max_workers=8)
+    futures = {pool.submit(_run_search, task_query): source for source, task_query in tasks}
+    deadline = time.time() + TOTAL_BUDGET
+    try:
+        for future in as_completed(futures, timeout=max(1.0, deadline - time.time())):
+            source = futures[future]
+            try:
+                items = future.result()
+            except Exception:
+                continue
+            for item in items:
+                candidate = _entry(source, item)
+                if candidate:
+                    raw.append(candidate)
+    except Exception:
+        pass
+    pool.shutdown(wait=False, cancel_futures=True)
+
+    candidates = _dedupe(raw)
+    for candidate in candidates:
+        candidate["score"] = _score(candidate, query_norm)
+
+    candidates.sort(key=lambda c: (_duration_class(c["duration"]), -c["score"]))
+    return candidates[:MAX_RESULTS]

@@ -1,0 +1,12 @@
+.env
+data/
+__pycache__/
+*.pyc
+*.mp3
+*.m4a
+*.webm
+*.part
+*.jpg
+*.webp
+proxy.txt
+.DS_Store

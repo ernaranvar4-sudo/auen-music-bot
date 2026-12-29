@@ -1,0 +1,59 @@
+name: Music Bot
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How many minutes the bot should work"
+        required: false
+        default: "11"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: music-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install a JavaScript runtime for YouTube
+        run: |
+          curl -fsSL https://deno.land/install.sh | sh -s -- -y || true
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -q -r requirements.txt
+
+      - name: Restore bot state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/state.sh restore
+
+      - name: Run the bot
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '11' }}
+        run: python bot.py
+
+      - name: Save bot state
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/state.sh save

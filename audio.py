@@ -1,0 +1,88 @@
+"""Download a candidate and turn it into an MP3 that Telegram plays right away."""
+
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from config import CACHE_DIR, MAX_AUDIO_BYTES
+
+YTDLP = [sys.executable, "-m", "yt_dlp"]
+QUALITIES = ("128K", "96K", "64K", "48K")
+DOWNLOAD_TIMEOUT = 240
+FFMPEG = shutil.which("ffmpeg")
+
+
+def _base_args():
+    args = YTDLP + [
+        "-f", "bestaudio/best",
+        "--no-playlist", "--no-warnings", "--ignore-errors",
+        "--socket-timeout", "20", "--retries", "2", "--extractor-retries", "2",
+    ]
+    if FFMPEG:
+        args += ["--ffmpeg-location", str(Path(FFMPEG).parent)]
+    return args
+
+
+def _run(cmd, timeout):
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return False
+    return proc.returncode == 0
+
+
+def _extract(url: str, out_dir: Path, quality: str):
+    for old in out_dir.glob("*.mp3"):
+        old.unlink()
+    cmd = _base_args() + [
+        "-x", "--audio-format", "mp3", "--audio-quality", quality,
+        "--embed-metadata",
+        "-o", str(out_dir / "%(id)s.%(ext)s"),
+        url,
+    ]
+    _run(cmd, DOWNLOAD_TIMEOUT)
+    files = [f for f in out_dir.glob("*.mp3") if f.stat().st_size > 0]
+    return files[0] if files else None
+
+
+def fetch_thumbnail(url: str, out_dir: Path):
+    cmd = _base_args() + [
+        "--skip-download", "--write-thumbnail", "--convert-thumbnails", "jpg",
+        "-o", str(out_dir / "cover"),
+        url,
+    ]
+    _run(cmd, 90)
+    for path in sorted(out_dir.glob("cover*.jpg")):
+        if path.stat().st_size > 0:
+            return path
+    return None
+
+
+def _safe_name(key: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", key)[-80:]
+
+
+def download_audio(candidate: dict) -> dict:
+    """Return {'path', 'thumbnail', 'size'} or {'error': '...'}."""
+    url = candidate.get("url") or ""
+    if not url:
+        return {"error": "no url"}
+    out_dir = CACHE_DIR / _safe_name(candidate["id"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    for existing in sorted(out_dir.glob("*.mp3")):
+        if 0 < existing.stat().st_size <= MAX_AUDIO_BYTES:
+            thumb = next(iter(sorted(out_dir.glob("cover*.jpg"))), None) or fetch_thumbnail(url, out_dir)
+            return {"path": existing, "thumbnail": thumb, "size": existing.stat().st_size}
+
+    # Start at 128 kbps; if the file is too big for Telegram, go lower and try again.
+    for quality in QUALITIES:
+        path = _extract(url, out_dir, quality)
+        if not path:
+            continue
+        size = path.stat().st_size
+        if size <= MAX_AUDIO_BYTES:
+            return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
+    return {"error": "download failed"}

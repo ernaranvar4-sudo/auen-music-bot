@@ -1,0 +1,65 @@
+name: Self-test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "selftest.py"
+      - "search.py"
+      - "audio.py"
+      - ".github/workflows/selftest.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install a JavaScript runtime for YouTube
+        run: |
+          curl -fsSL https://deno.land/install.sh | sh -s -- -y || true
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -q -r requirements.txt
+
+      - name: Syntax check
+        run: python -m py_compile bot.py search.py audio.py tgapi.py storage.py config.py translit.py selftest.py
+
+      - name: Run the self-test
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          ADMIN_ID: ${{ secrets.ADMIN_ID }}
+        run: python selftest.py || true
+
+      - name: Show the report
+        if: always()
+        run: cat selftest-report.txt || echo "no report"
+
+      - name: Publish the report to the reports branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/reports
+          cp selftest-report.txt /tmp/reports/selftest-report.txt 2>/dev/null || echo "no report" > /tmp/reports/selftest-report.txt
+          cd /tmp/reports
+          git init -q .
+          git checkout -q -b reports
+          git config user.name "music-bot"
+          git config user.email "music-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "selftest report $(date -u +%FT%TZ)" || true
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" reports
