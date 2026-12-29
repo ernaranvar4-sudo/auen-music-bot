@@ -53,9 +53,11 @@ FFMPEG = _find_ffmpeg()
 # YouTube answers datacenter IPs with "Sign in to confirm you're not a bot" on its
 # default web client, so other clients are asked one after another until one plays.
 YOUTUBE_CLIENTS = (
+    ["--extractor-args", "youtube:player_client=web_safari,web"],
+    ["--extractor-args", "youtube:player_client=mweb"],
+    ["--extractor-args", "youtube:player_client=tv"],
+    ["--extractor-args", "youtube:player_client=android_vr,ios"],
     [],
-    ["--extractor-args", "youtube:player_client=android_vr"],
-    ["--extractor-args", "youtube:player_client=ios"],
 )
 
 _locks = {}
