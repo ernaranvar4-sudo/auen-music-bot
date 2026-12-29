@@ -81,6 +81,9 @@ jobs:
         run: |
           (cd nagyz && BOT_TOKEN="$NAGYZ_BOT_TOKEN" python bot.py > "$GITHUB_WORKSPACE/nagyz.log" 2>&1) &
           NAGYZ_PID=$!
+          sleep 10
+          echo "--- Nagyz AI start ---"
+          tail -5 "$GITHUB_WORKSPACE/nagyz.log" 2>/dev/null || true
           python bot.py || true
           kill "$NAGYZ_PID" 2>/dev/null || true
           echo "--- Nagyz AI log (tail) ---"
