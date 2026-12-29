@@ -45,6 +45,13 @@ jobs:
       - name: Install Python packages
         run: pip install -q -r requirements.txt
 
+      # Both bots run in this one job, so the account spends half the Actions
+      # minutes it would with two separate always-on workflows.
+      - name: Get the Nagyz AI bot
+        run: |
+          git clone --depth 1 https://github.com/ernaranvar4-sudo/nagyz-ai-bot.git nagyz
+          pip install -q -r nagyz/requirements.txt
+
       - name: Restore bot state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -62,12 +69,22 @@ jobs:
             echo "no YT_COOKIES secret yet"
           fi
 
-      - name: Run the bot
+      - name: Run the bots
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
           MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '330' }}
-        run: python bot.py
+          NAGYZ_BOT_TOKEN: ${{ secrets.NAGYZ_BOT_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: openai/gpt-oss-120b
+          GROQ_FALLBACK_MODEL: openai/gpt-oss-20b
+        run: |
+          (cd nagyz && BOT_TOKEN="$NAGYZ_BOT_TOKEN" python bot.py > "$GITHUB_WORKSPACE/nagyz.log" 2>&1) &
+          NAGYZ_PID=$!
+          python bot.py || true
+          kill "$NAGYZ_PID" 2>/dev/null || true
+          echo "--- Nagyz AI log (tail) ---"
+          tail -15 "$GITHUB_WORKSPACE/nagyz.log" 2>/dev/null || true
 
       - name: Save bot state
         if: always()
