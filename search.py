@@ -29,7 +29,7 @@ TOTAL_BUDGET = 70.0
 MAX_RESULTS = 36
 PLAYABLE_LIMIT = 36
 PROBE_WORKERS = 12
-PROBE_BUDGET = 55.0
+PROBE_BUDGET = 40.0
 PROBE_PER_SOURCE = 18
 SOURCE_FAIL_LIMIT = 5
 PROBE_ORDER = ("archive", "audius", "soundcloud", "deezer", "itunes", "youtube_music", "youtube")
@@ -318,7 +318,7 @@ def search_songs(query: str, artist=None, song=None, want: int = PLAYABLE_LIMIT)
     stages = _query_stages(base, artist, song)
     ranked = collect(stages[0], artist or "")
     for stage in stages[1:]:
-        if len(ranked) >= want + 12:
+        if len(ranked) >= want:
             break
         ranked = collect(stage, artist or "")
 

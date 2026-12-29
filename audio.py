@@ -55,10 +55,7 @@ FFMPEG = _find_ffmpeg()
 YOUTUBE_CLIENTS = (
     [],
     ["--extractor-args", "youtube:player_client=android_vr"],
-    ["--extractor-args", "youtube:player_client=tv_simply"],
     ["--extractor-args", "youtube:player_client=ios"],
-    ["--extractor-args", "youtube:player_client=web_embedded"],
-    ["--extractor-args", "youtube:player_client=mweb"],
 )
 
 _locks = {}
@@ -261,7 +258,7 @@ def _probe_direct(url: str) -> bool:
         return False
 
 
-def _probe_ytdlp(url: str, timeout: int = 15) -> bool:
+def _probe_ytdlp(url: str, timeout: int = 10) -> bool:
     for extra in _client_variants(url):
         cmd = _base_args() + list(extra) + ["--simulate", "--print", "%(id)s", url]
         ok, _log = _run(cmd, timeout)
