@@ -26,9 +26,9 @@ load_env(ROOT / ".env")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "0") or 0)
 
-# How long one run of the bot works. On GitHub Actions a run starts every
-# 15 minutes, so it is kept a little shorter than that.
-MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "10"))
+# How long one run works. GitHub Actions allows six hours per job, so one run takes
+# almost all of them and the next one starts right away — the bot stays online.
+MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "330"))
 POLL_TIMEOUT = int(os.environ.get("POLL_TIMEOUT", "25"))
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))

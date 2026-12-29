@@ -8,7 +8,7 @@ on:
       minutes:
         description: "How many minutes the bot should work"
         required: false
-        default: "10"
+        default: "330"
 
 permissions:
   contents: write
@@ -20,12 +20,9 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Install a JavaScript runtime for YouTube
         run: |
@@ -49,7 +46,7 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
-          MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '10' }}
+          MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '330' }}
         run: python bot.py
 
       - name: Save bot state
@@ -81,5 +78,5 @@ jobs:
             exit 0
           fi
           curl -s -X POST -H "$auth" -H "Accept: application/vnd.github+json" \
-            "${api}/dispatches" -d '{"ref":"main","inputs":{"minutes":"10"}}'
+            "${api}/dispatches" -d '{"ref":"main","inputs":{"minutes":"330"}}'
           echo "next run dispatched"

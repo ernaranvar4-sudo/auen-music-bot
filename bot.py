@@ -212,6 +212,47 @@ def fallback_candidates(candidate: dict, results: list, index: int):
     return found[:6]
 
 
+_in_flight = {}
+_in_flight_lock = threading.Lock()
+IN_FLIGHT_SECONDS = 240
+
+
+def claim_song(chat_id, sid: str, index: int) -> bool:
+    """One tap is enough: a second tap on the same button while it downloads is ignored."""
+    key = f"{chat_id}:{sid}:{index}"
+    now = time.time()
+    with _in_flight_lock:
+        for stale in [name for name, at in _in_flight.items() if now - at > IN_FLIGHT_SECONDS]:
+            _in_flight.pop(stale, None)
+        if key in _in_flight:
+            return False
+        _in_flight[key] = now
+    return True
+
+
+def release_song(chat_id, sid: str, index: int):
+    with _in_flight_lock:
+        _in_flight.pop(f"{chat_id}:{sid}:{index}", None)
+
+
+def show_progress(chat_id, session: dict, sid: str, index: int, list_message_id):
+    """Tell the user right away that the song is on its way."""
+    candidate = session["results"][index]
+    label = button_label(candidate)
+    if list_message_id:
+        edit_message_text(chat_id, list_message_id, f"⏳ Жүктеп жатырмын: {label}\nСәл күте тұр...")
+    send_chat_action(chat_id, "upload_audio")
+
+
+def restore_list(chat_id, session: dict, sid: str, index: int, list_message_id):
+    """The download failed: put the buttons back so another song can be chosen."""
+    if not list_message_id:
+        return
+    view = {"sid": sid, "query": session.get("query", ""), "results": session["results"]}
+    text, markup = results_view(view, index // config.PAGE_SIZE)
+    edit_message_text(chat_id, list_message_id, text, markup)
+
+
 def send_song(chat_id, sid: str, index: int, list_message_id=None) -> bool:
     """Send the chosen song as MP3. On success the search list message is removed."""
     session = storage.get_session(sid)
@@ -220,54 +261,59 @@ def send_song(chat_id, sid: str, index: int, list_message_id=None) -> bool:
         return False
     results = session["results"]
     candidate = results[index]
+    show_progress(chat_id, session, sid, index, list_message_id)
 
-    attempts = [candidate] + fallback_candidates(candidate, results, index)
-    started = time.time()
-    for attempt in attempts:
-        if time.time() - started > SONG_TIME_BUDGET:
-            break
-        cached = storage.cache_get(attempt["id"])
-        if cached:
+    try:
+        attempts = [candidate] + fallback_candidates(candidate, results, index)
+        started = time.time()
+        for attempt in attempts:
+            if time.time() - started > SONG_TIME_BUDGET:
+                break
+            cached = storage.cache_get(attempt["id"])
+            if cached:
+                sent = send_audio(
+                    chat_id,
+                    file_id=cached["file_id"],
+                    title=attempt["song"] or attempt.get("title"),
+                    performer=attempt.get("artist"),
+                    duration=attempt.get("duration"),
+                    caption=song_caption(attempt),
+                )
+                if sent:
+                    finish_song(chat_id, list_message_id, attempt)
+                    return True
+
+            send_chat_action(chat_id, "upload_audio")
+            info = download_audio(attempt)
+            if info.get("error"):
+                log.info("download failed: %s [%s] (%s) %s", attempt["title"], attempt["source"],
+                         info["error"], (info.get("log") or "")[:400])
+                continue
+
             sent = send_audio(
                 chat_id,
-                file_id=cached["file_id"],
+                audio_path=info["path"],
+                thumb_path=info.get("thumbnail"),
                 title=attempt["song"] or attempt.get("title"),
                 performer=attempt.get("artist"),
                 duration=attempt.get("duration"),
                 caption=song_caption(attempt),
             )
             if sent:
+                audio = sent.get("audio") or {}
+                if audio.get("file_id"):
+                    storage.cache_put(
+                        attempt["id"], audio["file_id"], attempt.get("title"),
+                        attempt.get("artist"), attempt.get("duration"),
+                    )
                 finish_song(chat_id, list_message_id, attempt)
                 return True
 
-        send_chat_action(chat_id, "upload_audio")
-        info = download_audio(attempt)
-        if info.get("error"):
-            log.info("download failed: %s [%s] (%s) %s", attempt["title"], attempt["source"],
-                     info["error"], (info.get("log") or "")[:400])
-            continue
-
-        sent = send_audio(
-            chat_id,
-            audio_path=info["path"],
-            thumb_path=info.get("thumbnail"),
-            title=attempt["song"] or attempt.get("title"),
-            performer=attempt.get("artist"),
-            duration=attempt.get("duration"),
-            caption=song_caption(attempt),
-        )
-        if sent:
-            audio = sent.get("audio") or {}
-            if audio.get("file_id"):
-                storage.cache_put(
-                    attempt["id"], audio["file_id"], attempt.get("title"),
-                    attempt.get("artist"), attempt.get("duration"),
-                )
-            finish_song(chat_id, list_message_id, attempt)
-            return True
-
-    send_message(chat_id, DOWNLOAD_FAILED)
-    return False
+        send_message(chat_id, DOWNLOAD_FAILED)
+        restore_list(chat_id, session, sid, index, list_message_id)
+        return False
+    finally:
+        release_song(chat_id, sid, index)
 
 
 def finish_song(chat_id, list_message_id, candidate: dict):
@@ -467,7 +513,9 @@ def handle_callback(callback: dict):
         parts = data.split(":")
         answer_callback_query(callback["id"], "⏳ Жүктеп жатырмын...")
         if len(parts) == 3 and parts[2].isdigit():
-            submit(send_song, chat_id, parts[1], int(parts[2]), message_id)
+            index = int(parts[2])
+            if claim_song(chat_id, parts[1], index):
+                submit(send_song, chat_id, parts[1], index, message_id)
         return
 
     if data.startswith("p:"):

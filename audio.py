@@ -16,7 +16,22 @@ YTDLP = [sys.executable, "-m", "yt_dlp"]
 QUALITIES = ("128K", "96K", "64K", "48K")
 DOWNLOAD_TIMEOUT = 90
 ATTEMPT_BUDGET = 150
-FFMPEG = shutil.which("ffmpeg")
+
+
+def _find_ffmpeg():
+    """ffmpeg from the system, or the one the imageio-ffmpeg package brings along."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+FFMPEG = _find_ffmpeg()
 
 # YouTube answers datacenter IPs with "Sign in to confirm you're not a bot" on its
 # default web client, so other clients are asked one after another until one plays.
