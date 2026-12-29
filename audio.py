@@ -164,20 +164,34 @@ def _download_ytdlp(url: str, out_dir: Path):
     return {"error": "download failed", "log": last_log}
 
 
+_probe_cache = {}
+_probe_lock = threading.Lock()
+PROBE_CACHE_TTL = 1800
+
+
 def probe(candidate: dict) -> bool:
     """A cheap check before a song is shown: will download_audio() be able to fetch it?"""
     url = candidate.get("url") or ""
     if not url:
         return False
+    key = candidate.get("id") or url
+    with _probe_lock:
+        cached = _probe_cache.get(key)
+        if cached and time.time() - cached[1] < PROBE_CACHE_TTL:
+            return cached[0]
     if candidate.get("direct"):
-        return _probe_direct(url)
-    return _probe_ytdlp(url)
+        result = _probe_direct(url)
+    else:
+        result = _probe_ytdlp(url)
+    with _probe_lock:
+        _probe_cache[key] = (result, time.time())
+    return result
 
 
 def _probe_direct(url: str) -> bool:
     try:
         response = requests.get(
-            url, headers={**UA_HEADERS, "Range": "bytes=0-2047"}, stream=True, timeout=15
+            url, headers={**UA_HEADERS, "Range": "bytes=0-2047"}, stream=True, timeout=12
         )
         if response.status_code not in (200, 206):
             return False
@@ -188,7 +202,7 @@ def _probe_direct(url: str) -> bool:
         return False
 
 
-def _probe_ytdlp(url: str, timeout: int = 25) -> bool:
+def _probe_ytdlp(url: str, timeout: int = 15) -> bool:
     for extra in _client_variants(url):
         cmd = _base_args() + list(extra) + ["--simulate", "--print", "%(id)s", url]
         ok, _log = _run(cmd, timeout)

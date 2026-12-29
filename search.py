@@ -228,30 +228,55 @@ def search_songs(query: str):
 
 
 PLAYABLE_LIMIT = 24
-PROBE_WORKERS = 8
-PROBE_BUDGET = 35.0
+PROBE_WORKERS = 12
+PROBE_BUDGET = 45.0
+PROBE_PER_SOURCE = 14
+SOURCE_FAIL_LIMIT = 5
+PROBE_ORDER = ("archive", "audius", "soundcloud", "youtube_music", "youtube")
+
+
+def _probe_order(candidates):
+    """Probe every source early: one that keeps failing must not eat the whole budget."""
+    ordered = []
+    for source in PROBE_ORDER:
+        ordered.extend([item for item in candidates if item["source"] == source][:PROBE_PER_SOURCE])
+    known = set(PROBE_ORDER)
+    ordered.extend([item for item in candidates if item["source"] not in known][:PROBE_PER_SOURCE])
+    return ordered
 
 
 def _keep_playable(candidates, want: int = PLAYABLE_LIMIT, budget: float = PROBE_BUDGET):
     """Drop everything the bot could not download and send, so the list holds only real songs."""
-    kept = []
+    ordered = _probe_order(candidates)
     started = time.time()
+    accepted = set()
+    failures = {}
     pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS)
     try:
         index = 0
-        while index < len(candidates) and len(kept) < want and time.time() - started < budget:
-            batch = candidates[index:index + PROBE_WORKERS]
-            index += len(batch)
+        while index < len(ordered) and len(accepted) < want and time.time() - started < budget:
+            batch = []
+            while index < len(ordered) and len(batch) < PROBE_WORKERS:
+                item = ordered[index]
+                index += 1
+                if failures.get(item["source"], 0) >= SOURCE_FAIL_LIMIT:
+                    continue
+                batch.append(item)
+            if not batch:
+                break
             futures = [(pool.submit(probe, item), item) for item in batch]
             for future, item in futures:
                 try:
-                    if future.result(timeout=max(5.0, budget - (time.time() - started))):
-                        kept.append(item)
+                    ok = future.result(timeout=max(3.0, budget - (time.time() - started)))
                 except Exception:
-                    continue
+                    ok = False
+                if ok:
+                    accepted.add(item["id"])
+                else:
+                    failures[item["source"]] = failures.get(item["source"], 0) + 1
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    return kept
+    return [item for item in candidates if item["id"] in accepted][:want]
 
 
 def search_soundcloud(query: str, limit: int = 6):
