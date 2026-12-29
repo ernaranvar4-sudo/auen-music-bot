@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: music-bot
@@ -80,10 +81,10 @@ jobs:
       - name: Keep the bot running
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "GH_PAT is not set, the next run will come from the schedule"
+            echo "no token, the next run will come from the schedule"
             exit 0
           fi
           api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/bot.yml"
