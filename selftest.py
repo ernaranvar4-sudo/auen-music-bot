@@ -107,6 +107,25 @@ def main():
     else:
         out("   тізім хабарламасын жіберу сәтсіз болды")
 
+    progress_id = bot._last_progress_id
+    if progress_id:
+        progress_there = tgapi.edit_message_text(config.ADMIN_ID, progress_id, "🧪 хабарлама әлі тұр ма?")
+        out(f"   «{bot.PROGRESS_TEXT}» хабарламасы: {'ӘЛІ ТҰР (өшірілмеді)' if progress_there else 'өшірілді'}")
+        if progress_there:
+            ok = False
+            tgapi.delete_message(config.ADMIN_ID, progress_id)
+    else:
+        out("   «Ән ізделіп жатыр... 🎵» хабарламасы шықпады")
+        ok = False
+
+    first = bot.claim_session(1, "selftest-sid")
+    second = bot.claim_session(1, "selftest-sid")
+    bot.release_session(1, "selftest-sid")
+    out(f"   екінші басуды бұғаттау: бірінші басу={'қабылданды' if first else 'жоқ'}, "
+        f"екінші басу={'қабылданды' if second else 'еленбейді'}")
+    if not (first and not second):
+        ok = False
+
     finish(ok)
 
 
