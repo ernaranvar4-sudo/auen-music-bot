@@ -9,6 +9,7 @@ on:
       - "audio.py"
       - "sources.py"
       - "bot.py"
+      - "scripts/pot.sh"
       - ".github/workflows/selftest.yml"
 
 permissions:
@@ -25,6 +26,13 @@ jobs:
         run: |
           curl -fsSL https://deno.land/install.sh | sh -s -- -y || true
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Start the PO token provider for YouTube
+        run: bash scripts/pot.sh
 
       - uses: actions/setup-python@v5
         with:
