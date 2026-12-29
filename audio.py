@@ -23,7 +23,10 @@ FFMPEG = shutil.which("ffmpeg")
 YOUTUBE_CLIENTS = (
     [],
     ["--extractor-args", "youtube:player_client=android_vr"],
+    ["--extractor-args", "youtube:player_client=tv_simply"],
     ["--extractor-args", "youtube:player_client=ios"],
+    ["--extractor-args", "youtube:player_client=web_embedded"],
+    ["--extractor-args", "youtube:player_client=mweb"],
 )
 
 _locks = {}
