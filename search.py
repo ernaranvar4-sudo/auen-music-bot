@@ -25,11 +25,11 @@ YTDLP = [sys.executable, "-m", "yt_dlp"]
 
 SEARCH_LIMIT = 8
 CALL_TIMEOUT = 28
-TOTAL_BUDGET = 70.0
-MAX_RESULTS = 36
-PLAYABLE_LIMIT = 36
-PROBE_WORKERS = 12
-PROBE_BUDGET = 40.0
+TOTAL_BUDGET = 45.0
+MAX_RESULTS = 24
+PLAYABLE_LIMIT = 24
+PROBE_WORKERS = 16
+PROBE_BUDGET = 32.0
 PROBE_PER_SOURCE = 18
 SOURCE_FAIL_LIMIT = 5
 PROBE_ORDER = ("archive", "audius", "soundcloud", "deezer", "itunes", "youtube_music", "youtube")
