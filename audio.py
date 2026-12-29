@@ -13,6 +13,16 @@ QUALITIES = ("128K", "96K", "64K", "48K")
 DOWNLOAD_TIMEOUT = 240
 FFMPEG = shutil.which("ffmpeg")
 
+# YouTube answers datacenter IPs with "Sign in to confirm you're not a bot" on its
+# default web client, so other clients are asked one after another until one plays.
+YOUTUBE_CLIENTS = (
+    [],
+    ["--extractor-args", "youtube:player_client=android_vr"],
+    ["--extractor-args", "youtube:player_client=tv_simply"],
+    ["--extractor-args", "youtube:player_client=ios"],
+    ["--extractor-args", "youtube:player_client=default,-web"],
+)
+
 
 def _base_args():
     args = YTDLP + [
@@ -33,10 +43,16 @@ def _run(cmd, timeout):
     return proc.returncode == 0, (proc.stderr or proc.stdout or "")[-1200:]
 
 
-def _extract(url: str, out_dir: Path, quality: str):
+def _client_variants(url: str):
+    if "youtube.com" in url or "youtu.be" in url:
+        return YOUTUBE_CLIENTS
+    return ([],)
+
+
+def _extract(url: str, out_dir: Path, quality: str, extra=()):
     for old in out_dir.glob("*.mp3"):
         old.unlink()
-    cmd = _base_args() + [
+    cmd = _base_args() + list(extra) + [
         "-x", "--audio-format", "mp3", "--audio-quality", quality,
         "--embed-metadata",
         "-o", str(out_dir / "%(id)s.%(ext)s"),
@@ -65,7 +81,7 @@ def _safe_name(key: str) -> str:
 
 
 def download_audio(candidate: dict) -> dict:
-    """Return {'path', 'thumbnail', 'size'} or {'error': '...'}."""
+    """Return {'path', 'thumbnail', 'size'} or {'error': '...', 'log': '...'}."""
     url = candidate.get("url") or ""
     if not url:
         return {"error": "no url"}
@@ -77,14 +93,15 @@ def download_audio(candidate: dict) -> dict:
             thumb = next(iter(sorted(out_dir.glob("cover*.jpg"))), None) or fetch_thumbnail(url, out_dir)
             return {"path": existing, "thumbnail": thumb, "size": existing.stat().st_size}
 
-    # Start at 128 kbps; if the file is too big for Telegram, go lower and try again.
     last_log = ""
-    for quality in QUALITIES:
-        path, log = _extract(url, out_dir, quality)
-        last_log = log or last_log
-        if not path:
-            continue
-        size = path.stat().st_size
-        if size <= MAX_AUDIO_BYTES:
-            return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
+    for extra in _client_variants(url):
+        # 128 kbps first; if the file would be too big for Telegram, go lower.
+        for quality in QUALITIES:
+            path, log = _extract(url, out_dir, quality, extra)
+            last_log = log or last_log
+            if not path:
+                break  # this client cannot play the track, ask the next one
+            size = path.stat().st_size
+            if size <= MAX_AUDIO_BYTES:
+                return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
     return {"error": "download failed", "log": last_log}

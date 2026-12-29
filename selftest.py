@@ -34,10 +34,12 @@ def main():
     me = tgapi.get_me()
     out(f"getMe: {me.get('username') if me else 'FAILED'}")
     ok = bool(me)
+    found = {}
 
     for query in QUERIES:
         started = time.time()
         results = search_songs(query)
+        found[query] = results
         took = time.time() - started
         out(f"\n[{query}] табылды: {len(results)} ({took:.1f} с)")
         if not results:
@@ -51,23 +53,31 @@ def main():
     nonsense = search_songs("зззқққ әәә жоқән")
     out(f"\n[бос сұраныс тексерісі] табылды: {len(nonsense)}")
 
-    pick = None
-    for item in search_songs(QUERIES[-1]):
-        if item.get("duration") and 30 <= item["duration"] <= 300:
-            pick = item
-            break
-    if pick is None:
+    candidates = []
+    for source in ("youtube", "soundcloud"):
+        for item in found.get(QUERIES[-1], []):
+            if item["source"] == source and item.get("duration") and 30 <= item["duration"] <= 400:
+                candidates.append(item)
+                break
+    if not candidates:
         out("\nЖүктеуге ыңғайлы ән табылмады")
         ok = False
         finish(ok)
         return
 
-    out(f"\nЖүктеу сынағы: {pick['artist']} — {pick['song']} ({pick['url']})")
-    started = time.time()
-    info = download_audio(pick)
-    out(f"Жүктеу: {time.time() - started:.1f} с, нәтиже: {info.get('error') or 'ok'}")
-    if info.get("error"):
-        out("yt-dlp логы:\n" + (info.get("log") or "(бос)"))
+    info = None
+    pick = None
+    for candidate in candidates:
+        out(f"\nЖүктеу сынағы: {candidate['artist']} — {candidate['song']} [{candidate['source']}] ({candidate['url']})")
+        started = time.time()
+        attempt = download_audio(candidate)
+        out(f"Жүктеу: {time.time() - started:.1f} с, нәтиже: {attempt.get('error') or 'ok'}")
+        if attempt.get("error"):
+            out("yt-dlp логы:\n" + (attempt.get("log") or "(бос)"))
+            continue
+        info, pick = attempt, candidate
+        break
+    if not info:
         ok = False
         finish(ok)
         return
