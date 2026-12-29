@@ -28,7 +28,7 @@ ADMIN_ID = int(os.environ.get("ADMIN_ID", "0") or 0)
 
 # How long one run of the bot works. On GitHub Actions a run starts every
 # 15 minutes, so it is kept a little shorter than that.
-MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "11"))
+MAX_RUNTIME_MIN = float(os.environ.get("MAX_RUNTIME_MIN", "10"))
 POLL_TIMEOUT = int(os.environ.get("POLL_TIMEOUT", "25"))
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))

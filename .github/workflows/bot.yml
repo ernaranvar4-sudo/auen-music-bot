@@ -8,7 +8,7 @@ on:
       minutes:
         description: "How many minutes the bot should work"
         required: false
-        default: "11"
+        default: "10"
 
 permissions:
   contents: write
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +49,7 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
-          MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '11' }}
+          MAX_RUNTIME_MIN: ${{ github.event.inputs.minutes || '10' }}
         run: python bot.py
 
       - name: Save bot state

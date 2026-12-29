@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import requests
@@ -13,7 +14,8 @@ from config import CACHE_DIR, MAX_AUDIO_BYTES
 
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 QUALITIES = ("128K", "96K", "64K", "48K")
-DOWNLOAD_TIMEOUT = 240
+DOWNLOAD_TIMEOUT = 90
+ATTEMPT_BUDGET = 150
 FFMPEG = shutil.which("ffmpeg")
 
 # YouTube answers datacenter IPs with "Sign in to confirm you're not a bot" on its
@@ -21,9 +23,7 @@ FFMPEG = shutil.which("ffmpeg")
 YOUTUBE_CLIENTS = (
     [],
     ["--extractor-args", "youtube:player_client=android_vr"],
-    ["--extractor-args", "youtube:player_client=tv_simply"],
     ["--extractor-args", "youtube:player_client=ios"],
-    ["--extractor-args", "youtube:player_client=default,-web"],
 )
 
 _locks = {}
@@ -147,9 +147,12 @@ def _download_direct(url: str, out_dir: Path):
 
 def _download_ytdlp(url: str, out_dir: Path):
     last_log = ""
+    started = time.time()
     for extra in _client_variants(url):
         # 128 kbps first; if the file would be too big for Telegram, go lower.
         for quality in QUALITIES:
+            if time.time() - started > ATTEMPT_BUDGET:
+                return {"error": "download failed", "log": last_log or "time budget is over"}
             path, log = _extract(url, out_dir, quality, extra)
             last_log = log or last_log
             if not path:

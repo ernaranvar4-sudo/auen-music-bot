@@ -2,6 +2,7 @@
 
 import difflib
 import logging
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +29,8 @@ SEARCH_HINT = "🔎 Іздеп жатырмын, сәл күте тұрыңыз.
 NOT_FOUND = "😔 Таба алмадым, атын сәл басқаша жазып көрші"
 DOWNLOAD_FAILED = "😔 Бұл әнді жүктей алмадым. Басқа ән таңдап көрші, немесе атын басқаша жазып жібер."
 DISABLED_TEXT = "⏸ Бот уақытша өшірілген. Кейінірек қайталап көрші."
+SONG_TIME_BUDGET = 240
+SHUTDOWN_GRACE = 100
 
 WELCOME = (
     "Сәлем! Мен Auen 🎵 — ән іздейтін ботпын.\n\n"
@@ -49,10 +52,29 @@ HELP = (
 )
 
 _pool = None
+_active = 0
+_active_lock = threading.Lock()
 
 
 def submit(fn, *args):
-    _pool.submit(safe_run, fn, *args)
+    global _active
+    with _active_lock:
+        _active += 1
+    _pool.submit(_run_task, fn, args)
+
+
+def _run_task(fn, args):
+    global _active
+    try:
+        safe_run(fn, *args)
+    finally:
+        with _active_lock:
+            _active -= 1
+
+
+def active_handlers() -> int:
+    with _active_lock:
+        return _active
 
 
 def safe_run(fn, *args):
@@ -128,13 +150,18 @@ def do_search(chat_id, message_id, query: str, user_id):
 
 # --- sending the song ------------------------------------------------------
 
-def _same_song(first: str, second: str) -> bool:
-    """«yellow» and «yellow mbp edit» are the same song; «yellow» and «fix you» are not."""
+def _same_song(first: str, second: str) -> float:
+    """How sure we are that two titles are the same song: 1.0 means certainly, 0 no."""
     if not first or not second:
-        return False
-    if first == second or first in second or second in first:
-        return True
-    return difflib.SequenceMatcher(None, first, second).ratio() >= 0.75
+        return 0.0
+    if first == second:
+        return 1.0
+    ratio = difflib.SequenceMatcher(None, first, second).ratio()
+    if first in second or second in first:
+        # «yellow» and «yellow mbp edit» are one song, «yellow» and «yellow rose» are not
+        extra = len(second.split()) - len(first.split()) if len(first) < len(second) else len(first.split()) - len(second.split())
+        return ratio if extra <= 2 else ratio * 0.6
+    return ratio
 
 
 def fallback_candidates(candidate: dict, results: list, index: int):
@@ -142,30 +169,45 @@ def fallback_candidates(candidate: dict, results: list, index: int):
     target = _norm(candidate["song"])
     artist = (candidate.get("artist") or "").strip()
     seen = {candidate["id"]}
-    found = []
 
-    def take(pool):
+    def ranked(pool):
+        scored = []
         for other in pool or []:
-            if len(found) >= 6:
-                return
-            if other["id"] in seen or not _same_song(target, _norm(other["song"])):
+            if other["id"] in seen:
                 continue
-            found.append(other)
-            seen.add(other["id"])
+            sure = _same_song(target, _norm(other["song"]))
+            if sure >= 0.6:
+                scored.append((sure, other))
+        scored.sort(key=lambda pair: -pair[0])
+        return [other for _sure, other in scored]
 
     # 1) the same song from the list the user is looking at; SoundCloud, Archive and
     #    Audius first because YouTube refuses to give its audio to a server.
-    for source in ("soundcloud", "archive", "audius", "youtube_music", "youtube"):
-        take([other for other in results if other["source"] == source])
-
-    query = f"{artist} {candidate['song']}".strip() if artist else candidate["song"]
+    pools = [
+        [other for other in results if other["source"] == source]
+        for source in ("soundcloud", "archive", "audius", "youtube_music", "youtube")
+    ]
     # 2) one clean search per source that needs no YouTube
-    take(search_soundcloud(query))
-    take(search_archive(query))
-    take(search_audius(query))
+    query = f"{artist} {candidate['song']}".strip() if artist else candidate["song"]
+    pools += [search_soundcloud(query), search_archive(query), search_audius(query)]
+
+    found = []
+    for pool in pools:
+        for other in ranked(pool):
+            if len(found) >= 6:
+                return found
+            if other["id"] in seen:
+                continue
+            found.append(other)
+            seen.add(other["id"])
     # 3) last resort: search again by the title alone, keeping only sources that download
     if len(found) < 6:
-        take([c for c in search_songs(candidate["song"]) if c["source"] in ("soundcloud", "archive", "audius")])
+        for other in ranked([c for c in search_songs(candidate["song"])
+                             if c["source"] in ("soundcloud", "archive", "audius")]):
+            if len(found) >= 6:
+                break
+            found.append(other)
+            seen.add(other["id"])
     return found[:6]
 
 
@@ -179,7 +221,10 @@ def send_song(chat_id, sid: str, index: int, list_message_id=None) -> bool:
     candidate = results[index]
 
     attempts = [candidate] + fallback_candidates(candidate, results, index)
+    started = time.time()
     for attempt in attempts:
+        if time.time() - started > SONG_TIME_BUDGET:
+            break
         cached = storage.cache_get(attempt["id"])
         if cached:
             sent = send_audio(
@@ -473,9 +518,12 @@ def main():
         for update in updates:
             offset = max(offset, int(update["update_id"]) + 1)
             storage.set_setting("update_offset", str(offset))
-            _pool.submit(safe_run, handle_update, update)
-    log.info("runtime is over, waiting for running handlers")
-    _pool.shutdown(wait=True)
+            submit(handle_update, update)
+    log.info("runtime is over, waiting for %d running handlers", active_handlers())
+    _pool.shutdown(wait=False)
+    grace = time.time() + SHUTDOWN_GRACE
+    while active_handlers() and time.time() < grace:
+        time.sleep(1)
     log.info("stopped")
 
 
