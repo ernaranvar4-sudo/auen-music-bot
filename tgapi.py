@@ -10,6 +10,7 @@ from config import BOT_TOKEN
 
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 _session = requests.Session()
+_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=32, pool_maxsize=32))
 log = logging.getLogger("tgapi")
 
 MAX_TEXT = 4000
@@ -20,7 +21,7 @@ def _hide(text) -> str:
     return text.replace(BOT_TOKEN, "<token>") if BOT_TOKEN else text
 
 
-def call(method: str, data=None, files_factory=None, timeout: int = 60, retries: int = 3):
+def call(method: str, data=None, files_factory=None, timeout: int = 25, retries: int = 4):
     """Return the result on success, None on failure. Retries network errors and flood waits."""
     data = data or {}
     for attempt in range(1, retries + 1):
@@ -30,7 +31,7 @@ def call(method: str, data=None, files_factory=None, timeout: int = 60, retries:
             payload = resp.json()
         except Exception as exc:
             log.warning("%s: %s", method, _hide(exc))
-            time.sleep(1.5 * attempt)
+            time.sleep(1.0 * attempt)
             continue
         finally:
             if files:

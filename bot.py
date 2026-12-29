@@ -135,17 +135,22 @@ def results_view(session: dict, page: int):
 
 
 def do_search(chat_id, message_id, query: str, user_id):
+    started = time.time()
     results = search_songs(query)
     if not results:
         time.sleep(2)
         results = search_songs(query)
+    log.info("search «%s»: %d ән, %.1f с", query, len(results), time.time() - started)
     if not results:
-        edit_message_text(chat_id, message_id, NOT_FOUND)
+        if message_id:
+            edit_message_text(chat_id, message_id, NOT_FOUND)
+        else:
+            send_message(chat_id, NOT_FOUND)
         return
     sid = storage.new_session(chat_id, query, results)
     session = {"sid": sid, "query": query, "results": results}
     text, markup = results_view(session, 0)
-    if not edit_message_text(chat_id, message_id, text, markup):
+    if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
         send_message(chat_id, text, reply_markup=markup)
 
 
@@ -494,10 +499,10 @@ def handle_message(message: dict):
         return
 
     storage.inc_requests(user_id)
+    log.info("request from %s: %s", user_id, text[:60])
     placeholder = send_message(chat_id, SEARCH_HINT)
-    if not placeholder:
-        return
-    submit(do_search, chat_id, placeholder["message_id"], text, user_id)
+    # Even when Telegram is slow and the hint cannot be sent, the search goes on.
+    submit(do_search, chat_id, placeholder["message_id"] if placeholder else None, text, user_id)
 
 
 def handle_callback(callback: dict):
@@ -558,7 +563,7 @@ def main():
     if not config.BOT_TOKEN:
         raise SystemExit("BOT_TOKEN бос: оны .env файлына жаз")
 
-    _pool = ThreadPoolExecutor(max_workers=4)
+    _pool = ThreadPoolExecutor(max_workers=6)
     deadline = time.time() + config.MAX_RUNTIME_MIN * 60
 
     me = tgapi.get_me()
