@@ -28,9 +28,9 @@ def _base_args():
 def _run(cmd, timeout):
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except Exception:
-        return False
-    return proc.returncode == 0
+    except Exception as exc:
+        return False, str(exc)
+    return proc.returncode == 0, (proc.stderr or proc.stdout or "")[-1200:]
 
 
 def _extract(url: str, out_dir: Path, quality: str):
@@ -42,9 +42,9 @@ def _extract(url: str, out_dir: Path, quality: str):
         "-o", str(out_dir / "%(id)s.%(ext)s"),
         url,
     ]
-    _run(cmd, DOWNLOAD_TIMEOUT)
+    _ok, log = _run(cmd, DOWNLOAD_TIMEOUT)
     files = [f for f in out_dir.glob("*.mp3") if f.stat().st_size > 0]
-    return files[0] if files else None
+    return (files[0] if files else None), log
 
 
 def fetch_thumbnail(url: str, out_dir: Path):
@@ -78,11 +78,13 @@ def download_audio(candidate: dict) -> dict:
             return {"path": existing, "thumbnail": thumb, "size": existing.stat().st_size}
 
     # Start at 128 kbps; if the file is too big for Telegram, go lower and try again.
+    last_log = ""
     for quality in QUALITIES:
-        path = _extract(url, out_dir, quality)
+        path, log = _extract(url, out_dir, quality)
+        last_log = log or last_log
         if not path:
             continue
         size = path.stat().st_size
         if size <= MAX_AUDIO_BYTES:
             return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
-    return {"error": "download failed"}
+    return {"error": "download failed", "log": last_log}

@@ -67,6 +67,7 @@ def main():
     info = download_audio(pick)
     out(f"Жүктеу: {time.time() - started:.1f} с, нәтиже: {info.get('error') or 'ok'}")
     if info.get("error"):
+        out("yt-dlp логы:\n" + (info.get("log") or "(бос)"))
         ok = False
         finish(ok)
         return

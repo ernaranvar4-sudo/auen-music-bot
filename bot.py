@@ -177,7 +177,7 @@ def send_song(chat_id, sid: str, index: int):
         send_chat_action(chat_id, "upload_audio")
         info = download_audio(attempt)
         if info.get("error"):
-            log.info("download failed: %s (%s)", attempt["title"], info["error"])
+            log.info("download failed: %s (%s) %s", attempt["title"], info["error"], (info.get("log") or "")[:400])
             continue
 
         sent = send_audio(
