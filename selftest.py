@@ -75,6 +75,16 @@ def main():
     storage.init()
     import bot
 
+    parsed = bot.parse_artist_title("Кино — Группа крови")
+    plain = bot.parse_artist_title("Кино группа крови")
+    exact = bot.find_exact_song(found.get("Кино группа крови", []), parsed[0], parsed[1]) if parsed else None
+    out(f"\nНақты сұраныс сынағы: «Кино — Группа крови» → "
+        + (f"табылды: {exact['artist']} — {exact['song']}" if exact else "табылмады"))
+    out(f"   бөлгішсіз «Кино группа крови» → "
+        + ("нақты сұраныс деп танылды" if plain else "қарапайым іздеу (дұрыс)"))
+    if not (parsed and not plain and exact):
+        ok = False
+
     query = QUERIES[-1]
     results = found.get(query) or search_songs(query)
     index = next(

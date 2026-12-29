@@ -112,7 +112,7 @@ def button_label(candidate: dict) -> str:
 
 # --- search results --------------------------------------------------------
 
-def results_view(session: dict, page: int):
+def results_view(session: dict, page: int, header: str = None):
     results = session["results"]
     pages = max(1, (len(results) + config.PAGE_SIZE - 1) // config.PAGE_SIZE)
     page = max(0, min(page, pages - 1))
@@ -130,7 +130,9 @@ def results_view(session: dict, page: int):
         nav.append({"text": "Келесі ▶", "callback_data": f"p:{session['sid']}:{page + 1}"})
     rows.append(nav)
 
-    text = f"🎵 «{session['query']}» бойынша табылған әндер: {len(results)}\nТыңдайтыныңды таңда 👇"
+    text = header or (
+        f"🎵 «{session['query']}» бойынша табылған әндер: {len(results)}\nТыңдайтыныңды таңда 👇"
+    )
     return text, kb(rows)
 
 
@@ -150,6 +152,79 @@ def do_search(chat_id, message_id, query: str, user_id):
     sid = storage.new_session(chat_id, query, results)
     session = {"sid": sid, "query": query, "results": results}
     text, markup = results_view(session, 0)
+    if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
+        send_message(chat_id, text, reply_markup=markup)
+
+
+# --- an exact «artist — song» request ---------------------------------------
+
+SEPARATORS = (" — ", " – ", " - ", " —", " –", " -", " | ", ": ")
+
+
+def parse_artist_title(text: str):
+    """«Әнші — ән аты» деп нақты жазғанын тану; олай болмаса None."""
+    clean = " ".join(text.split())
+    for separator in SEPARATORS:
+        if separator in clean:
+            artist, song = clean.split(separator, 1)
+            artist, song = artist.strip(" -–—|:"), song.strip(" -–—|:")
+            if 2 <= len(artist) <= 60 and 2 <= len(song) <= 80:
+                return artist, song
+    return None
+
+
+def _artist_similar(first: str, second: str) -> bool:
+    first, second = _norm(first), _norm(second)
+    if not first or not second:
+        return False
+    if first == second or first in second or second in first:
+        return True
+    return difflib.SequenceMatcher(None, first, second).ratio() >= 0.8
+
+
+def find_exact_song(results: list, artist: str, song: str):
+    """The one candidate that is really this artist and this song, or None."""
+    target = _norm(song)
+    best, best_score = None, 0.0
+    for candidate in results:
+        score = _same_song(target, _norm(candidate["song"]))
+        if score < 0.8 or not _artist_similar(artist, candidate.get("artist", "")):
+            continue
+        if score > best_score:
+            best, best_score = candidate, score
+    return best
+
+
+def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
+    """The song was asked for by its exact name: send that one song, nothing else."""
+    started = time.time()
+    results = search_songs(f"{artist} {song}")
+    best = find_exact_song(results, artist, song)
+    log.info("exact «%s — %s»: %s (%.1f с)", artist, song,
+             "табылды" if best else "табылмады", time.time() - started)
+
+    if best:
+        ordered = [best] + [item for item in results if item["id"] != best["id"]]
+        sid = storage.new_session(chat_id, f"{artist} — {song}", ordered)
+        send_song(chat_id, sid, 0, message_id)
+        return
+
+    # Not there: say so plainly and give the same artist's other songs.
+    others = [c for c in search_songs(artist) if _artist_similar(artist, c.get("artist", ""))]
+    note = (f"😔 Сіз жазған әнді таппадым — «{song}» бұл қатарда жоқ.\n"
+            f"«{artist}» орындаушының басқа өлеңдері:")
+    if not others:
+        text = f"😔 Сіз жазған әнді таппадым — «{song}» бұл қатарда жоқ.\n" \
+               f"«{artist}» орындаушының басқа өлеңдерін де таба алмадым."
+        if message_id:
+            edit_message_text(chat_id, message_id, text)
+        else:
+            send_message(chat_id, text)
+        return
+
+    sid = storage.new_session(chat_id, artist, others)
+    session = {"sid": sid, "query": artist, "results": others}
+    text, markup = results_view(session, 0, header=note)
     if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
         send_message(chat_id, text, reply_markup=markup)
 
@@ -501,8 +576,13 @@ def handle_message(message: dict):
     storage.inc_requests(user_id)
     log.info("request from %s: %s", user_id, text[:60])
     placeholder = send_message(chat_id, SEARCH_HINT)
+    hint_id = placeholder["message_id"] if placeholder else None
     # Even when Telegram is slow and the hint cannot be sent, the search goes on.
-    submit(do_search, chat_id, placeholder["message_id"] if placeholder else None, text, user_id)
+    exact = parse_artist_title(text)
+    if exact:
+        submit(do_exact_request, chat_id, hint_id, exact[0], exact[1], user_id)
+    else:
+        submit(do_search, chat_id, hint_id, text, user_id)
 
 
 def handle_callback(callback: dict):
