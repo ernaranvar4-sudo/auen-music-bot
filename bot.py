@@ -2,6 +2,7 @@
 
 import difflib
 import logging
+import os
 import threading
 import time
 import traceback
@@ -525,6 +526,8 @@ def main():
     while active_handlers() and time.time() < grace:
         time.sleep(1)
     log.info("stopped")
+    # A stuck download thread must not keep the runner (and the next run) waiting.
+    os._exit(0)
 
 
 if __name__ == "__main__":
