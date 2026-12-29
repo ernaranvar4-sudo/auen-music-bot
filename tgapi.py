@@ -105,6 +105,10 @@ def send_chat_action(chat_id, action: str = "upload_audio"):
     return call("sendChatAction", data={"chat_id": str(chat_id), "action": action}, timeout=20)
 
 
+def delete_message(chat_id, message_id):
+    return call("deleteMessage", data={"chat_id": str(chat_id), "message_id": str(message_id)}, timeout=20)
+
+
 def send_audio(chat_id, file_id=None, audio_path=None, thumb_path=None, title=None,
                performer=None, duration=None, caption=None, reply_markup=None):
     """Send an audio either by its file_id or by uploading an mp3 from disk."""

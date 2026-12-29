@@ -4,7 +4,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+import requests
 
 from config import CACHE_DIR, MAX_AUDIO_BYTES
 
@@ -22,6 +25,20 @@ YOUTUBE_CLIENTS = (
     ["--extractor-args", "youtube:player_client=ios"],
     ["--extractor-args", "youtube:player_client=default,-web"],
 )
+
+_locks = {}
+_locks_guard = threading.Lock()
+
+
+def _dir_lock(path: Path):
+    """One download per file: two taps on the same song must not fight over the folder."""
+    key = str(path)
+    with _locks_guard:
+        lock = _locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _locks[key] = lock
+        return lock
 
 
 def _base_args():
@@ -80,19 +97,55 @@ def _safe_name(key: str) -> str:
     return re.sub(r"[^\w.-]+", "_", key)[-80:]
 
 
-def download_audio(candidate: dict) -> dict:
-    """Return {'path', 'thumbnail', 'size'} or {'error': '...', 'log': '...'}."""
-    url = candidate.get("url") or ""
-    if not url:
-        return {"error": "no url"}
-    out_dir = CACHE_DIR / _safe_name(candidate["id"])
-    out_dir.mkdir(parents=True, exist_ok=True)
+def _fetch_file(url: str, out_dir: Path):
+    """Get the audio file of a direct source (Archive, Audius) as it is."""
+    last = ""
+    for _ in range(2):
+        try:
+            response = requests.get(url, stream=True, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+            response.raise_for_status()
+            raw = out_dir / "source.bin"
+            with open(raw, "wb") as handle:
+                for chunk in response.iter_content(1 << 16):
+                    if chunk:
+                        handle.write(chunk)
+            if raw.stat().st_size > 0:
+                return raw, ""
+            last = "empty file"
+        except Exception as exc:
+            last = str(exc)
+    return None, last
 
-    for existing in sorted(out_dir.glob("*.mp3")):
-        if 0 < existing.stat().st_size <= MAX_AUDIO_BYTES:
-            thumb = next(iter(sorted(out_dir.glob("cover*.jpg"))), None) or fetch_thumbnail(url, out_dir)
-            return {"path": existing, "thumbnail": thumb, "size": existing.stat().st_size}
 
+def _convert(src: Path, out_dir: Path, quality: str):
+    out = out_dir / "song.mp3"
+    if out.exists():
+        out.unlink()
+    if not FFMPEG:
+        if src.suffix.lower() == ".mp3":
+            shutil.copyfile(src, out)
+            return out if out.exists() and out.stat().st_size > 0 else None, "no ffmpeg"
+        return None, "ffmpeg is missing"
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
+           "-b:a", quality.lower(), str(out)]
+    _ok, log = _run(cmd, 240)
+    return (out if out.exists() and out.stat().st_size > 0 else None), log
+
+
+def _download_direct(url: str, out_dir: Path):
+    raw, log = _fetch_file(url, out_dir)
+    if not raw:
+        return {"error": "download failed", "log": log}
+    for quality in QUALITIES:
+        path, log = _convert(raw, out_dir, quality)
+        if not path:
+            continue
+        if path.stat().st_size <= MAX_AUDIO_BYTES:
+            return {"path": path, "thumbnail": None, "size": path.stat().st_size}
+    return {"error": "download failed", "log": log}
+
+
+def _download_ytdlp(url: str, out_dir: Path):
     last_log = ""
     for extra in _client_variants(url):
         # 128 kbps first; if the file would be too big for Telegram, go lower.
@@ -105,3 +158,22 @@ def download_audio(candidate: dict) -> dict:
             if size <= MAX_AUDIO_BYTES:
                 return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
     return {"error": "download failed", "log": last_log}
+
+
+def download_audio(candidate: dict) -> dict:
+    """Return {'path', 'thumbnail', 'size'} or {'error': '...', 'log': '...'}."""
+    url = candidate.get("url") or ""
+    if not url:
+        return {"error": "no url"}
+    out_dir = CACHE_DIR / _safe_name(candidate["id"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with _dir_lock(out_dir):
+        for existing in sorted(out_dir.glob("*.mp3")):
+            if 0 < existing.stat().st_size <= MAX_AUDIO_BYTES:
+                thumb = next(iter(sorted(out_dir.glob("cover*.jpg"))), None) or fetch_thumbnail(url, out_dir)
+                return {"path": existing, "thumbnail": thumb, "size": existing.stat().st_size}
+
+        if candidate.get("direct"):
+            return _download_direct(url, out_dir)
+        return _download_ytdlp(url, out_dir)

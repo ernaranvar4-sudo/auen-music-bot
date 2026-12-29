@@ -1,8 +1,10 @@
-"""Self-check on a fresh machine: searches Kazakh, Russian and English queries, downloads one song, sends it to the admin.
+"""Self-check on a fresh machine: searches Kazakh, Russian and English queries, then plays the
+whole song flow once — pick a song from a list, get the MP3, see the list disappear.
 
 Run it from the Actions tab (workflow "Self-test") or locally with `python selftest.py`.
 """
 
+import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +12,6 @@ from pathlib import Path
 import config
 import storage
 import tgapi
-from audio import download_audio
 from search import search_songs
 
 QUERIES = ["Айгүл Іманбаева", "Кино группа крови", "Coldplay Yellow"]
@@ -29,6 +30,13 @@ def main():
         out("RESULT: " + ("ALL OK" if ok else "HAS PROBLEMS"))
         REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    class Collector(logging.Handler):
+        def emit(self, record):
+            out("   [log] " + record.getMessage())
+
+    logging.getLogger("bot").addHandler(Collector())
+    logging.getLogger("bot").setLevel(logging.INFO)
+
     out(f"selftest at {datetime.now(timezone.utc).isoformat()}")
 
     me = tgapi.get_me()
@@ -44,6 +52,10 @@ def main():
         out(f"\n[{query}] табылды: {len(results)} ({took:.1f} с)")
         if not results:
             ok = False
+        by_source = {}
+        for item in results:
+            by_source[item["source"]] = by_source.get(item["source"], 0) + 1
+        out("   дереккөздер: " + ", ".join(f"{name}={count}" for name, count in sorted(by_source.items())))
         for number, item in enumerate(results[:5], start=1):
             out(
                 f"   {number}. {item['artist']} — {item['song']} "
@@ -53,53 +65,47 @@ def main():
     nonsense = search_songs("зззқққ әәә жоқән")
     out(f"\n[бос сұраныс тексерісі] табылды: {len(nonsense)}")
 
-    candidates = []
-    for source in ("youtube", "soundcloud"):
-        for item in found.get(QUERIES[-1], []):
-            if item["source"] == source and item.get("duration") and 30 <= item["duration"] <= 400:
-                candidates.append(item)
-                break
-    if not candidates:
-        out("\nЖүктеуге ыңғайлы ән табылмады")
+    if not config.ADMIN_ID:
+        out("\nADMIN_ID бос, толық ағын сыналмады")
         ok = False
         finish(ok)
         return
 
-    info = None
-    pick = None
-    for candidate in candidates:
-        out(f"\nЖүктеу сынағы: {candidate['artist']} — {candidate['song']} [{candidate['source']}] ({candidate['url']})")
-        started = time.time()
-        attempt = download_audio(candidate)
-        out(f"Жүктеу: {time.time() - started:.1f} с, нәтиже: {attempt.get('error') or 'ok'}")
-        if attempt.get("error"):
-            out("yt-dlp логы:\n" + (attempt.get("log") or "(бос)"))
-            continue
-        info, pick = attempt, candidate
-        break
-    if not info:
+    # The whole flow as a user sees it: pick a song from the list, get the MP3, lose the list.
+    storage.init()
+    import bot
+
+    query = QUERIES[-1]
+    results = found.get(query) or search_songs(query)
+    index = next(
+        (i for i, item in enumerate(results) if item.get("duration") and 30 <= item["duration"] <= 400),
+        0,
+    )
+    chosen = results[index]
+    out(f"\nТолық ағын сынағы: тізімнен {index + 1}-ән таңдалды — "
+        f"{chosen['artist']} — {chosen['song']} [{chosen['source']}]")
+
+    sid = storage.new_session(config.ADMIN_ID, query, results)
+    list_message = tgapi.send_message(
+        config.ADMIN_ID,
+        "🧪 Сынақ тізімі: ән жіберілген соң бұл хабарлама өшуі керек",
+    )
+    list_id = list_message["message_id"] if list_message else None
+
+    started = time.time()
+    sent_ok = bot.send_song(config.ADMIN_ID, sid, index, list_id)
+    out(f"   нәтиже: {'әнді жіберді' if sent_ok else 'ЖІБЕРМЕДІ'} ({time.time() - started:.1f} с)")
+    if not sent_ok:
         ok = False
-        finish(ok)
-        return
 
-    out(f"MP3 өлшемі: {info['size'] / 1024 / 1024:.2f} МБ, мұқаба: {'бар' if info.get('thumbnail') else 'жоқ'}")
-
-    if config.ADMIN_ID:
-        sent = tgapi.send_audio(
-            config.ADMIN_ID,
-            audio_path=info["path"],
-            thumb_path=info.get("thumbnail"),
-            title=pick["song"],
-            performer=pick["artist"],
-            duration=pick.get("duration"),
-            caption="🧪 Сынақ: бот жасап, жіберді",
-        )
-        out(f"sendAudio админге (id {config.ADMIN_ID}): {'жіберілді, message_id ' + str(sent.get('message_id')) if sent else 'ЖІБЕРІЛМЕДІ'}")
-        if not sent:
+    if list_id:
+        still_there = tgapi.edit_message_text(config.ADMIN_ID, list_id, "🧪 тізім әлі тұр ма?")
+        out(f"   тізім хабарламасы: {'ӘЛІ ТҰР (өшірілмеді)' if still_there else 'өшірілді'}")
+        if still_there:
             ok = False
-            tgapi.send_message(config.ADMIN_ID, "Бот іске қосылды, бірақ сынақ әнді жібере алмады.")
+            tgapi.delete_message(config.ADMIN_ID, list_id)
     else:
-        out("ADMIN_ID бос, хабарлама жіберілмеді")
+        out("   тізім хабарламасын жіберу сәтсіз болды")
 
     finish(ok)
 

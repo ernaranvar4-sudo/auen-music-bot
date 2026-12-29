@@ -11,6 +11,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from translit import to_latin
+from sources import search_archive, search_audius
 
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 
@@ -146,6 +147,8 @@ def _score(candidate: dict, query_norm: str) -> float:
         score += 2.0 * hits / len(tokens)
     if candidate["source"] == "youtube_music":
         score += 0.3
+    elif candidate["source"] in ("archive", "audius"):
+        score += 0.35
     elif candidate["source"] == "soundcloud":
         score += 0.1
     return score
@@ -191,7 +194,8 @@ def search_songs(query: str):
         tasks.extend(_source_tasks(variant))
 
     raw = []
-    pool = ThreadPoolExecutor(max_workers=8)
+    pool = ThreadPoolExecutor(max_workers=10)
+    direct_futures = [pool.submit(search_archive, base), pool.submit(search_audius, base)]
     futures = {pool.submit(_run_search, task_query): source for source, task_query in tasks}
     deadline = time.time() + TOTAL_BUDGET
     try:
@@ -207,6 +211,11 @@ def search_songs(query: str):
                     raw.append(candidate)
     except Exception:
         pass
+    for future in direct_futures:
+        try:
+            raw.extend(future.result(timeout=10))
+        except Exception:
+            continue
     pool.shutdown(wait=False, cancel_futures=True)
 
     candidates = _dedupe(raw)

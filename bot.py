@@ -1,5 +1,6 @@
 """Auen — a Telegram music bot: finds a song by its title or artist and sends it back as an MP3."""
 
+import difflib
 import logging
 import time
 import traceback
@@ -10,8 +11,10 @@ import storage
 import tgapi
 from audio import download_audio
 from search import _norm, search_songs, search_soundcloud
+from sources import search_archive, search_audius
 from tgapi import (
     answer_callback_query,
+    delete_message,
     edit_message_text,
     send_audio,
     send_chat_action,
@@ -125,42 +128,57 @@ def do_search(chat_id, message_id, query: str, user_id):
 
 # --- sending the song ------------------------------------------------------
 
-def alternatives_for(candidate: dict, results: list, index: int):
-    """Other uploads of the same song, in case this one cannot be downloaded."""
-    target = _norm(candidate["song"])
-    seen = {candidate["id"]}
-    alternatives = []
+def _same_song(first: str, second: str) -> bool:
+    """«yellow» and «yellow mbp edit» are the same song; «yellow» and «fix you» are not."""
+    if not first or not second:
+        return False
+    if first == second or first in second or second in first:
+        return True
+    return difflib.SequenceMatcher(None, first, second).ratio() >= 0.75
 
-    def take(pool, same_title=True):
-        for other in pool:
-            if len(alternatives) >= 4:
+
+def fallback_candidates(candidate: dict, results: list, index: int):
+    """What to try when the chosen upload cannot be downloaded: the same song everywhere else."""
+    target = _norm(candidate["song"])
+    artist = (candidate.get("artist") or "").strip()
+    seen = {candidate["id"]}
+    found = []
+
+    def take(pool):
+        for other in pool or []:
+            if len(found) >= 6:
                 return
-            if other["id"] in seen:
+            if other["id"] in seen or not _same_song(target, _norm(other["song"])):
                 continue
-            if same_title and target and _norm(other["song"]) != target:
-                continue
-            alternatives.append(other)
+            found.append(other)
             seen.add(other["id"])
 
-    # SoundCloud first: YouTube often refuses to give its audio to a server.
-    take([other for other in results if other["source"] == "soundcloud"])
-    take(results)
-    if len(alternatives) < 3 and candidate.get("artist") and candidate.get("song"):
-        take(search_soundcloud(f"{candidate['artist']} {candidate['song']}".strip()))
-    if not alternatives and candidate.get("song"):
-        take(search_songs(candidate["song"]), same_title=False)
-    return alternatives[:4]
+    # 1) the same song from the list the user is looking at; SoundCloud, Archive and
+    #    Audius first because YouTube refuses to give its audio to a server.
+    for source in ("soundcloud", "archive", "audius", "youtube_music", "youtube"):
+        take([other for other in results if other["source"] == source])
+
+    query = f"{artist} {candidate['song']}".strip() if artist else candidate["song"]
+    # 2) one clean search per source that needs no YouTube
+    take(search_soundcloud(query))
+    take(search_archive(query))
+    take(search_audius(query))
+    # 3) last resort: search again by the title alone, keeping only sources that download
+    if len(found) < 6:
+        take([c for c in search_songs(candidate["song"]) if c["source"] in ("soundcloud", "archive", "audius")])
+    return found[:6]
 
 
-def send_song(chat_id, sid: str, index: int):
+def send_song(chat_id, sid: str, index: int, list_message_id=None) -> bool:
+    """Send the chosen song as MP3. On success the search list message is removed."""
     session = storage.get_session(sid)
     if not session or index >= len(session["results"]):
         send_message(chat_id, "Бұл тізім ескірді. Ән атын қайта жазып жіберші.")
-        return
+        return False
     results = session["results"]
     candidate = results[index]
 
-    attempts = [candidate] + alternatives_for(candidate, results, index)
+    attempts = [candidate] + fallback_candidates(candidate, results, index)
     for attempt in attempts:
         cached = storage.cache_get(attempt["id"])
         if cached:
@@ -173,12 +191,14 @@ def send_song(chat_id, sid: str, index: int):
                 caption=song_caption(attempt),
             )
             if sent:
-                return
+                finish_song(chat_id, list_message_id, attempt)
+                return True
 
         send_chat_action(chat_id, "upload_audio")
         info = download_audio(attempt)
         if info.get("error"):
-            log.info("download failed: %s (%s) %s", attempt["title"], info["error"], (info.get("log") or "")[:400])
+            log.info("download failed: %s [%s] (%s) %s", attempt["title"], attempt["source"],
+                     info["error"], (info.get("log") or "")[:400])
             continue
 
         sent = send_audio(
@@ -197,9 +217,18 @@ def send_song(chat_id, sid: str, index: int):
                     attempt["id"], audio["file_id"], attempt.get("title"),
                     attempt.get("artist"), attempt.get("duration"),
                 )
-            return
+            finish_song(chat_id, list_message_id, attempt)
+            return True
 
     send_message(chat_id, DOWNLOAD_FAILED)
+    return False
+
+
+def finish_song(chat_id, list_message_id, candidate: dict):
+    """The song is sent: take the list away so only the music stays in the chat."""
+    log.info("song sent: %s [%s]", candidate.get("title"), candidate.get("source"))
+    if list_message_id:
+        delete_message(chat_id, list_message_id)
 
 
 def song_caption(candidate: dict) -> str:
@@ -392,7 +421,7 @@ def handle_callback(callback: dict):
         parts = data.split(":")
         answer_callback_query(callback["id"], "⏳ Жүктеп жатырмын...")
         if len(parts) == 3 and parts[2].isdigit():
-            submit(send_song, chat_id, parts[1], int(parts[2]))
+            submit(send_song, chat_id, parts[1], int(parts[2]), message_id)
         return
 
     if data.startswith("p:"):
