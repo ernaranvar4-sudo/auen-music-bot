@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from translit import to_latin
 from sources import search_archive, search_audius
+from audio import probe
 
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 
@@ -223,7 +224,34 @@ def search_songs(query: str):
         candidate["score"] = _score(candidate, query_norm)
 
     candidates.sort(key=lambda c: (_duration_class(c["duration"]), -c["score"]))
-    return candidates[:MAX_RESULTS]
+    return _keep_playable(candidates)[:MAX_RESULTS]
+
+
+PLAYABLE_LIMIT = 24
+PROBE_WORKERS = 8
+PROBE_BUDGET = 35.0
+
+
+def _keep_playable(candidates, want: int = PLAYABLE_LIMIT, budget: float = PROBE_BUDGET):
+    """Drop everything the bot could not download and send, so the list holds only real songs."""
+    kept = []
+    started = time.time()
+    pool = ThreadPoolExecutor(max_workers=PROBE_WORKERS)
+    try:
+        index = 0
+        while index < len(candidates) and len(kept) < want and time.time() - started < budget:
+            batch = candidates[index:index + PROBE_WORKERS]
+            index += len(batch)
+            futures = [(pool.submit(probe, item), item) for item in batch]
+            for future, item in futures:
+                try:
+                    if future.result(timeout=max(5.0, budget - (time.time() - started))):
+                        kept.append(item)
+                except Exception:
+                    continue
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return kept
 
 
 def search_soundcloud(query: str, limit: int = 6):

@@ -28,6 +28,7 @@ YOUTUBE_CLIENTS = (
 
 _locks = {}
 _locks_guard = threading.Lock()
+UA_HEADERS = {"User-Agent": "Mozilla/5.0 (AuenMusicBot)"}
 
 
 def _dir_lock(path: Path):
@@ -102,7 +103,7 @@ def _fetch_file(url: str, out_dir: Path):
     last = ""
     for _ in range(2):
         try:
-            response = requests.get(url, stream=True, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+            response = requests.get(url, stream=True, timeout=60, headers=UA_HEADERS)
             response.raise_for_status()
             raw = out_dir / "source.bin"
             with open(raw, "wb") as handle:
@@ -161,6 +162,39 @@ def _download_ytdlp(url: str, out_dir: Path):
             if size <= MAX_AUDIO_BYTES:
                 return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
     return {"error": "download failed", "log": last_log}
+
+
+def probe(candidate: dict) -> bool:
+    """A cheap check before a song is shown: will download_audio() be able to fetch it?"""
+    url = candidate.get("url") or ""
+    if not url:
+        return False
+    if candidate.get("direct"):
+        return _probe_direct(url)
+    return _probe_ytdlp(url)
+
+
+def _probe_direct(url: str) -> bool:
+    try:
+        response = requests.get(
+            url, headers={**UA_HEADERS, "Range": "bytes=0-2047"}, stream=True, timeout=15
+        )
+        if response.status_code not in (200, 206):
+            return False
+        chunk = next(response.iter_content(1024), b"")
+        response.close()
+        return len(chunk) > 0
+    except Exception:
+        return False
+
+
+def _probe_ytdlp(url: str, timeout: int = 25) -> bool:
+    for extra in _client_variants(url):
+        cmd = _base_args() + list(extra) + ["--simulate", "--print", "%(id)s", url]
+        ok, _log = _run(cmd, timeout)
+        if ok:
+            return True
+    return False
 
 
 def download_audio(candidate: dict) -> dict:
