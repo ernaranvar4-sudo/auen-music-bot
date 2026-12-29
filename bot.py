@@ -298,7 +298,7 @@ def handle_admin(callback: dict, data: str):
         edit_message_text(chat_id, message_id, admin_menu_text(), admin_menu_markup())
     elif data == "adm:stats":
         edit_message_text(chat_id, message_id, admin_stats_text(),
-                          kb([[{"text": "🛠 Артқа", "callback_data": "adm:menu"}]])
+                          kb([[{"text": "🛠 Артқа", "callback_data": "adm:menu"}]]))
     elif data.startswith("adm:users"):
         page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
         text, markup = admin_users_view(page)

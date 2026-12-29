@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "selftest.py"
-      - "search.py"
-      - "audio.py"
+      - "*.py"
+      - "requirements.txt"
       - ".github/workflows/selftest.yml"
 
 permissions:
