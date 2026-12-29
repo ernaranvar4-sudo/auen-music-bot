@@ -68,20 +68,6 @@ jobs:
         if: always()
         run: cat selftest-report.txt || echo "no report"
 
-      - name: Test starting the bot with the built-in token
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/bot.yml"
-          auth="Authorization: Bearer ${GH_TOKEN}"
-          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "$auth" -H "Accept: application/vnd.github+json" \
-            "${api}/dispatches" -d '{"ref":"main","inputs":{"minutes":"330"}}')
-          echo "dispatch status: ${code}"
-          sleep 5
-          curl -s -H "$auth" -H "Accept: application/vnd.github+json" "${api}/runs?per_page=1" \
-            | python3 -c "import json,sys; r=json.load(sys.stdin).get('workflow_runs',[]); print('latest run:', (r[0]['id'], r[0]['status'], r[0]['event']) if r else None)"
-
       - name: Publish the report to the reports branch
         if: always()
         env:
