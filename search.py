@@ -1,4 +1,4 @@
-"""Find songs across several open sources and rank the candidates."""
+"""Find songs across many open sources, widen the query when needed, keep what can be sent."""
 
 import difflib
 import json
@@ -10,21 +10,41 @@ import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from translit import to_latin
-from sources import search_archive, search_audius
 from audio import probe
+from sources import (
+    musicbrainz_names,
+    search_archive,
+    search_audius,
+    search_deezer,
+    search_google,
+    search_itunes,
+)
+from translit import to_latin
 
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 
 SEARCH_LIMIT = 8
 CALL_TIMEOUT = 28
 TOTAL_BUDGET = 70.0
-MAX_RESULTS = 60
+MAX_RESULTS = 36
+PLAYABLE_LIMIT = 36
+PROBE_WORKERS = 12
+PROBE_BUDGET = 55.0
+PROBE_PER_SOURCE = 18
+SOURCE_FAIL_LIMIT = 5
+PROBE_ORDER = ("archive", "audius", "soundcloud", "deezer", "itunes", "youtube_music", "youtube")
 
 NOISE = (
     "official", "officiel", "video", "audio", "lyrics", "lyric", "visualizer",
     "клип", "премьера", "premiere", "hd", "hq", "4k", "mv", "music video",
     "текст", "караоке", "karaoke", "audio only",
+)
+
+# These versions of a song come after the original one.
+VARIANT_WORDS = (
+    "remix", "slowed", "reverb", "cover", "live", "karaoke", "караоке", "mashup",
+    "mix", "edit", "version", "nightcore", "speed", "up", "speedup", "instrumental",
+    "minus", "минус", "acoustic", "8d", "tiktok", "sped",
 )
 
 BRACKETS = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
@@ -136,6 +156,12 @@ def _run_search(query: str):
     return [item for item in entries if isinstance(item, dict)]
 
 
+def _is_variant(candidate: dict) -> bool:
+    text = _norm(candidate.get("song") or "") + " " + _norm(candidate.get("title") or "")
+    words = set(text.split())
+    return any(word in words for word in VARIANT_WORDS)
+
+
 def _score(candidate: dict, query_norm: str) -> float:
     text = _norm(candidate["artist"] + " " + candidate["song"])
     score = difflib.SequenceMatcher(None, text, query_norm).ratio() * 3.0
@@ -146,26 +172,31 @@ def _score(candidate: dict, query_norm: str) -> float:
         words = text.split()
         hits = sum(1 for token in tokens if token in words)
         score += 2.0 * hits / len(tokens)
-    if candidate["source"] == "youtube_music":
+    source = candidate["source"]
+    if source in ("deezer", "itunes"):
+        score -= 0.4  # a half minute preview comes after the whole track
+    elif source in ("archive", "audius", "soundcloud"):
         score += 0.3
-    elif candidate["source"] in ("archive", "audius"):
-        score += 0.35
-    elif candidate["source"] == "soundcloud":
-        score += 0.1
+    elif source == "youtube_music":
+        score += 0.2
+    if _is_variant(candidate):
+        score -= 1.2  # the original first: remixes, covers and live versions after it
     return score
 
 
-def _duration_class(duration) -> int:
-    """Short songs first, then medium, then unknown, then the very long ones."""
-    if duration is None:
+def _duration_class(duration, preview: bool = False) -> int:
+    """Short songs first, then longer ones, then previews, then unknown and very long."""
+    if preview:
         return 2
+    if duration is None:
+        return 3
     if duration < 20:
-        return 4
+        return 5
     if duration <= 480:
         return 0
     if duration <= 900:
         return 1
-    return 3
+    return 4
 
 
 def _dedupe(candidates):
@@ -183,20 +214,47 @@ def _dedupe(candidates):
     return kept
 
 
-def search_songs(query: str):
-    """Search every source with every variant and return the best candidates first."""
-    base = " ".join(query.split())
-    if not base:
-        return []
+def _prepare(raw, base: str):
     query_norm = _norm(base)
+    for candidate in raw:
+        candidate["score"] = _score(candidate, query_norm)
+    raw.sort(key=lambda c: (_duration_class(c.get("duration"), c.get("preview")), -c["score"]))
+    return _dedupe(raw)
 
+
+def _query_stages(base: str, artist=None, song=None):
+    first = [base]
+    latin = to_latin(base)
+    if latin.lower() != base.lower():
+        first.append(latin)
+    stages = [first]
+
+    extras = []
+    if artist and song:
+        extras += [song, artist, f"{song} {artist}"]
+    elif " " in base:
+        words = base.split()
+        if len(words) >= 2:
+            extras += [" ".join(words[:-1]), " ".join(words[1:])]
+    if extras:
+        stages.append(extras)
+    return stages
+
+
+def _collect(query: str, artist_hint: str = ""):
+    """Everything every source knows about one query."""
+    raw = []
     tasks = []
-    for variant in build_variants(base):
+    for variant in build_variants(query):
         tasks.extend(_source_tasks(variant))
 
-    raw = []
-    pool = ThreadPoolExecutor(max_workers=10)
-    direct_futures = [pool.submit(search_archive, base), pool.submit(search_audius, base)]
+    pool = ThreadPoolExecutor(max_workers=12)
+    direct_futures = [
+        pool.submit(search_archive, query, 4, artist_hint),
+        pool.submit(search_audius, query, 4, artist_hint),
+        pool.submit(search_itunes, query, 6, artist_hint),
+        pool.submit(search_deezer, query, 6, artist_hint),
+    ]
     futures = {pool.submit(_run_search, task_query): source for source, task_query in tasks}
     deadline = time.time() + TOTAL_BUDGET
     try:
@@ -218,21 +276,64 @@ def search_songs(query: str):
         except Exception:
             continue
     pool.shutdown(wait=False, cancel_futures=True)
-
-    candidates = _dedupe(raw)
-    for candidate in candidates:
-        candidate["score"] = _score(candidate, query_norm)
-
-    candidates.sort(key=lambda c: (_duration_class(c["duration"]), -c["score"]))
-    return _keep_playable(candidates)[:MAX_RESULTS]
+    return raw
 
 
-PLAYABLE_LIMIT = 24
-PROBE_WORKERS = 12
-PROBE_BUDGET = 45.0
-PROBE_PER_SOURCE = 14
-SOURCE_FAIL_LIMIT = 5
-PROBE_ORDER = ("archive", "audius", "soundcloud", "youtube_music", "youtube")
+def _corrections(base: str, artist=None, song=None, ranked=None):
+    """Other spellings of the same request, taken from the catalogues and from what came back."""
+    fixes = []
+    lookup = f"{artist or ''} {song or ''}".strip() or base
+    for item in musicbrainz_names(lookup)[:3]:
+        if item["artist"] and item["song"]:
+            fixes.append(f"{item['artist']} {item['song']}")
+    for item in (ranked or [])[:3]:
+        if item.get("artist") and item.get("song"):
+            fixes.append(f"{item['artist']} {item['song']}")
+    unique, seen = [], {_norm(base)}
+    for fix in fixes:
+        key = _norm(fix)
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(fix)
+    return unique[:3]
+
+
+def search_songs(query: str, artist=None, song=None, want: int = PLAYABLE_LIMIT):
+    """Search every source, widen the query when little is found, and drop what cannot be sent."""
+    base = " ".join(str(query).split())
+    if not base:
+        return []
+    raw = []
+    tried = set()
+
+    def collect(queries, hint=""):
+        for one in queries:
+            key = _norm(one)
+            if not key or key in tried:
+                continue
+            tried.add(key)
+            raw.extend(_collect(one, hint))
+        return _prepare(raw, base)
+
+    stages = _query_stages(base, artist, song)
+    ranked = collect(stages[0], artist or "")
+    for stage in stages[1:]:
+        if len(ranked) >= want * 2:
+            break
+        ranked = collect(stage, artist or "")
+
+    playable = _keep_playable(ranked, want)
+    if len(playable) < 3:
+        fixes = _corrections(base, artist, song, ranked)
+        if fixes:
+            ranked = collect(fixes, artist or "")
+            playable = _keep_playable(ranked, want)
+    if not playable:
+        google_found = search_google(f"{artist or ''} {song or ''}".strip() or base, artist_hint=artist or "")
+        if google_found:
+            raw.extend(google_found)
+            playable = _keep_playable(_prepare(raw, base), want)
+    return playable[:MAX_RESULTS]
 
 
 def _probe_order(candidates):
@@ -280,7 +381,7 @@ def _keep_playable(candidates, want: int = PLAYABLE_LIMIT, budget: float = PROBE
 
 
 def search_soundcloud(query: str, limit: int = 6):
-    """SoundCloud only — the fallback when YouTube refuses to give the audio."""
+    """SoundCloud only — the fallback when the chosen upload cannot be played."""
     base = " ".join(query.split())
     if not base:
         return []

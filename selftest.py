@@ -14,6 +14,8 @@ import storage
 import tgapi
 from search import search_songs
 
+import bot
+
 QUERIES = ["Айгүл Іманбаева", "Кино группа крови", "Coldplay Yellow"]
 REPORT = Path(__file__).resolve().parent / "selftest-report.txt"
 
@@ -58,7 +60,7 @@ def main():
         out("   дереккөздер: " + ", ".join(f"{name}={count}" for name, count in sorted(by_source.items())))
         for number, item in enumerate(results[:5], start=1):
             out(
-                f"   {number}. {item['artist']} — {item['song']} "
+                f"   {number}. {bot.button_label(item)} "
                 f"[{item['duration']}с, {item['source']}] {item['url']}"
             )
 

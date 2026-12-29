@@ -7,6 +7,8 @@ on:
       - "selftest.py"
       - "search.py"
       - "audio.py"
+      - "sources.py"
+      - "bot.py"
       - ".github/workflows/selftest.yml"
 
 permissions:

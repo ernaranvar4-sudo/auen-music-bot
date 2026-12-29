@@ -101,13 +101,56 @@ def fmt_duration(seconds) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+DISPLAY_NOISE = (
+    "official", "officiel", "video", "audio", "lyrics", "lyric", "visualizer",
+    "клип", "премьера", "premiere", "hd", "hq", "4k", "mv", "music video",
+    "текст", "караоке", "karaoke", "mp3", "audio only", "жаңа ән",
+)
+
+
+def _display_clean(text: str) -> str:
+    """Drop brackets and words that are not part of the name itself."""
+    def drop(match):
+        inner = match.group(0).lower()
+        return " " if any(word in inner for word in DISPLAY_NOISE) else match.group(0)
+
+    text = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", drop, str(text or ""))
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" -–—|/,.!")
+
+
+def _looks_like_uploader(name: str) -> bool:
+    """«erz», «good_jooker», «Sh1no FF» — that is who uploaded the file, not the artist."""
+    if not name:
+        return True
+    if "_" in name or any(ch.isdigit() for ch in name):
+        return True
+    words = name.split()
+    return len(words) == 1 and name.isascii() and name.islower() and len(name) <= 14
+
+
+def _strip_artist_from_song(song: str, artist: str) -> str:
+    """«Төреғали Төреәлі - Ағама» must not become «Төреғали Төреәлі - Төреғали Төреәлі Ағама»."""
+    if not song or not artist:
+        return song
+    song_norm, artist_norm = _norm(song), _norm(artist)
+    if artist_norm and song_norm.startswith(artist_norm) and len(song) > len(artist):
+        song = song[len(artist):].strip(" -–—|:,")
+    elif artist_norm and song_norm.endswith(artist_norm) and len(song) > len(artist):
+        song = song[: len(song) - len(artist)].strip(" -–—|:,")
+    return song
+
+
 def button_label(candidate: dict) -> str:
-    title = f"{candidate['artist']} — {candidate['song']}" if candidate.get("artist") else candidate["song"]
-    title = " ".join(title.split())
-    if len(title) > 38:
-        title = title[:37] + "…"
-    duration = fmt_duration(candidate.get("duration"))
-    return f"{title} · {duration}" if duration else title
+    """The button says exactly «Әнші - Ән»: no time, no uploader, nothing cut."""
+    artist = _display_clean(candidate.get("artist") or "")
+    song = _display_clean(candidate.get("song") or candidate.get("title") or "")
+    if _looks_like_uploader(artist):
+        artist = ""
+    song = _strip_artist_from_song(song, artist)
+    if not song:
+        return artist or "Ән"
+    return f"{artist} - {song}" if artist else song
 
 
 # --- search results --------------------------------------------------------
@@ -195,27 +238,28 @@ def find_exact_song(results: list, artist: str, song: str):
     return best
 
 
+NOT_FOUND_LINE = "Сіз жазған әнді таппадым, ол ән бұл қатарда жоқ"
+
+
 def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
     """The song was asked for by its exact name: send that one song, nothing else."""
     started = time.time()
-    results = search_songs(f"{artist} {song}")
+    results = search_songs(f"{artist} {song}", artist=artist, song=song)
     best = find_exact_song(results, artist, song)
     log.info("exact «%s — %s»: %s (%.1f с)", artist, song,
              "табылды" if best else "табылмады", time.time() - started)
 
     if best:
         ordered = [best] + [item for item in results if item["id"] != best["id"]]
-        sid = storage.new_session(chat_id, f"{artist} — {song}", ordered)
+        sid = storage.new_session(chat_id, f"{artist} - {song}", ordered)
         send_song(chat_id, sid, 0, message_id)
         return
 
-    # Not there: say so plainly and give the same artist's other songs.
-    others = [c for c in search_songs(artist) if _artist_similar(artist, c.get("artist", ""))]
-    note = (f"😔 Сіз жазған әнді таппадым — «{song}» бұл қатарда жоқ.\n"
-            f"«{artist}» орындаушының басқа өлеңдері:")
+    # Not there: say exactly that, then give the same artist's other songs.
+    others = [c for c in search_songs(artist, artist=artist)
+              if _artist_similar(artist, c.get("artist", ""))]
     if not others:
-        text = f"😔 Сіз жазған әнді таппадым — «{song}» бұл қатарда жоқ.\n" \
-               f"«{artist}» орындаушының басқа өлеңдерін де таба алмадым."
+        text = NOT_FOUND_LINE
         if message_id:
             edit_message_text(chat_id, message_id, text)
         else:
@@ -224,7 +268,8 @@ def do_exact_request(chat_id, message_id, artist: str, song: str, user_id):
 
     sid = storage.new_session(chat_id, artist, others)
     session = {"sid": sid, "query": artist, "results": others}
-    text, markup = results_view(session, 0, header=note)
+    header = f"{NOT_FOUND_LINE}\n\n«{artist}» орындаушысының өлеңдері: {len(others)}\nТыңдайтыныңды таңда 👇"
+    text, markup = results_view(session, 0, header=header)
     if not (message_id and edit_message_text(chat_id, message_id, text, markup)):
         send_message(chat_id, text, reply_markup=markup)
 
@@ -409,11 +454,13 @@ def finish_song(chat_id, progress_message_id, candidate: dict):
 
 
 def song_caption(candidate: dict) -> str:
-    artist = (candidate.get("artist") or "").strip()
-    song = (candidate.get("song") or candidate.get("title") or "").strip()
-    duration = fmt_duration(candidate.get("duration"))
-    line = f"🎵 {artist} — {song}" if artist else f"🎵 {song}"
-    return f"{line}\n⏱ {duration}" if duration else line
+    """Only «Әнші - Ән» under the audio: no time, no extra words."""
+    artist = _display_clean(candidate.get("artist") or "")
+    song = _display_clean(candidate.get("song") or candidate.get("title") or "")
+    if _looks_like_uploader(artist):
+        artist = ""
+    song = _strip_artist_from_song(song, artist)
+    return f"{artist} - {song}" if artist and song else (song or artist)
 
 
 # --- admin panel -----------------------------------------------------------
