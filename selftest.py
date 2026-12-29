@@ -75,7 +75,6 @@ def main():
 
     # The whole flow as a user sees it: pick a song from the list, get the MP3, lose the list.
     storage.init()
-    import bot
 
     parsed = bot.parse_artist_title("Кино — Группа крови")
     plain = bot.parse_artist_title("Кино группа крови")

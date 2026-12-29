@@ -318,7 +318,7 @@ def search_songs(query: str, artist=None, song=None, want: int = PLAYABLE_LIMIT)
     stages = _query_stages(base, artist, song)
     ranked = collect(stages[0], artist or "")
     for stage in stages[1:]:
-        if len(ranked) >= want * 2:
+        if len(ranked) >= want + 12:
             break
         ranked = collect(stage, artist or "")
 
