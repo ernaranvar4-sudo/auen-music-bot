@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -16,19 +17,35 @@ YTDLP = [sys.executable, "-m", "yt_dlp"]
 QUALITIES = ("128K", "96K", "64K", "48K")
 DOWNLOAD_TIMEOUT = 90
 ATTEMPT_BUDGET = 150
+RAW_SUFFIXES = (".m4a", ".webm", ".opus", ".mp3", ".ogg", ".aac", ".mp4", ".wav")
 
 
 def _find_ffmpeg():
-    """ffmpeg from the system, or the one the imageio-ffmpeg package brings along."""
+    """ffmpeg from the system, or the one the imageio-ffmpeg package brings along.
+
+    yt-dlp only looks for a binary called "ffmpeg", so the packaged one gets a proper
+    name in a small directory of its own.
+    """
     found = shutil.which("ffmpeg")
     if found:
         return found
     try:
         import imageio_ffmpeg
 
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
     except Exception:
         return None
+    if not exe:
+        return None
+    link_dir = Path(tempfile.gettempdir()) / "auen-ffmpeg"
+    link = link_dir / "ffmpeg"
+    try:
+        link_dir.mkdir(parents=True, exist_ok=True)
+        if not link.exists():
+            link.symlink_to(exe)
+    except Exception:
+        return exe
+    return str(link) if link.exists() else exe
 
 
 FFMPEG = _find_ffmpeg()
@@ -85,18 +102,51 @@ def _client_variants(url: str):
     return ([],)
 
 
+def _convert(src: Path, out_dir: Path, quality: str):
+    """Turn whatever yt-dlp saved into an mp3 of the asked bitrate."""
+    out = out_dir / "song.mp3"
+    if out.exists():
+        out.unlink()
+    if not FFMPEG:
+        if src.suffix.lower() == ".mp3":
+            shutil.copyfile(src, out)
+            return (out if out.exists() and out.stat().st_size > 0 else None), "no ffmpeg"
+        return None, "ffmpeg is missing"
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
+           "-b:a", quality.lower(), str(out)]
+    _ok, log = _run(cmd, 240)
+    return (out if out.exists() and out.stat().st_size > 0 else None), log
+
+
+def _raw_file(out_dir: Path):
+    files = [
+        f for f in out_dir.iterdir()
+        if f.is_file() and f.suffix.lower() in RAW_SUFFIXES and f.name != "song.mp3"
+    ]
+    return max(files, key=lambda f: f.stat().st_size) if files else None
+
+
 def _extract(url: str, out_dir: Path, quality: str, extra=()):
+    """Download the audio track and convert it; returns (mp3 path or None, log)."""
     for old in out_dir.glob("*.mp3"):
         old.unlink()
+    for old in out_dir.iterdir():
+        if old.is_file() and old.suffix.lower() in RAW_SUFFIXES and old.name != "song.mp3":
+            old.unlink()
     cmd = _base_args() + list(extra) + [
-        "-x", "--audio-format", "mp3", "--audio-quality", quality,
-        "--embed-metadata",
         "-o", str(out_dir / "%(id)s.%(ext)s"),
         url,
     ]
     _ok, log = _run(cmd, DOWNLOAD_TIMEOUT)
-    files = [f for f in out_dir.glob("*.mp3") if f.stat().st_size > 0]
-    return (files[0] if files else None), log
+    raw = _raw_file(out_dir)
+    if not raw:
+        return None, log
+    if raw.suffix.lower() == ".mp3":
+        out = out_dir / "song.mp3"
+        shutil.copyfile(raw, out)
+        return out, log
+    path, convert_log = _convert(raw, out_dir, quality)
+    return path, convert_log or log
 
 
 def fetch_thumbnail(url: str, out_dir: Path):
@@ -136,21 +186,6 @@ def _fetch_file(url: str, out_dir: Path):
     return None, last
 
 
-def _convert(src: Path, out_dir: Path, quality: str):
-    out = out_dir / "song.mp3"
-    if out.exists():
-        out.unlink()
-    if not FFMPEG:
-        if src.suffix.lower() == ".mp3":
-            shutil.copyfile(src, out)
-            return out if out.exists() and out.stat().st_size > 0 else None, "no ffmpeg"
-        return None, "ffmpeg is missing"
-    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
-           "-b:a", quality.lower(), str(out)]
-    _ok, log = _run(cmd, 240)
-    return (out if out.exists() and out.stat().st_size > 0 else None), log
-
-
 def _download_direct(url: str, out_dir: Path):
     raw, log = _fetch_file(url, out_dir)
     if not raw:
@@ -168,17 +203,23 @@ def _download_ytdlp(url: str, out_dir: Path):
     last_log = ""
     started = time.time()
     for extra in _client_variants(url):
-        # 128 kbps first; if the file would be too big for Telegram, go lower.
-        for quality in QUALITIES:
-            if time.time() - started > ATTEMPT_BUDGET:
-                return {"error": "download failed", "log": last_log or "time budget is over"}
-            path, log = _extract(url, out_dir, quality, extra)
-            last_log = log or last_log
-            if not path:
-                break  # this client cannot play the track, ask the next one
-            size = path.stat().st_size
-            if size <= MAX_AUDIO_BYTES:
-                return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": size}
+        if time.time() - started > ATTEMPT_BUDGET:
+            return {"error": "download failed", "log": last_log or "time budget is over"}
+        path, log = _extract(url, out_dir, QUALITIES[0], extra)
+        last_log = log or last_log
+        if not path:
+            continue  # this client cannot play the track, ask the next one
+        if path.stat().st_size <= MAX_AUDIO_BYTES:
+            return {"path": path, "thumbnail": fetch_thumbnail(url, out_dir), "size": path.stat().st_size}
+        # Too big for Telegram: convert the same downloaded file to a lower bitrate.
+        raw = _raw_file(out_dir)
+        if raw:
+            for quality in QUALITIES[1:]:
+                smaller, log = _convert(raw, out_dir, quality)
+                last_log = log or last_log
+                if smaller and smaller.stat().st_size <= MAX_AUDIO_BYTES:
+                    return {"path": smaller, "thumbnail": fetch_thumbnail(url, out_dir),
+                            "size": smaller.stat().st_size}
     return {"error": "download failed", "log": last_log}
 
 
