@@ -12,8 +12,10 @@ from pathlib import Path
 import config
 import storage
 import tgapi
+import requests
 from search import search_songs
 from sources import (
+    BROWSER_UA,
     search_audius_artist,
     search_deezer_artist,
     search_itunes_artist,
@@ -107,16 +109,36 @@ def main():
     if not catalogue:
         ok = False
 
-    for name, web_query in (
-        ("қазақша", "Айгүл Иманбаева Күзбен сырласу"),
-        ("қарақалпақша", "Тимур Досжанов Qaraqalpaq"),
-        ("өзбекше", "Ozoda Nursaidova Farqi yo'q"),
-    ):
-        web = search_web_songs(web_query, 2)
-        out(f"   {name} сайттар сынағы («{web_query}»): "
-            + (f"{len(web)} сілтеме, мысалы {web[0]['url']}" if web else "табылмады"))
-        if not web:
-            ok = False
+    empty = search_web_songs("Айгүл Иманбаева Күзбен сырласу", 2)
+    out("   ашық сайттар сынағы («Айгүл Иманбаева Күзбен сырласу»): "
+        + (f"{len(empty)} сілтеме, мысалы {empty[0]['url']}" if empty else "табылмады"))
+    if not empty:
+        ok = False
+        for engine, url, params in (
+            ("duckduckgo", "https://html.duckduckgo.com/html/", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
+            ("bing", "https://www.bing.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
+            ("mojeek", "https://www.mojeek.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
+            ("google", "https://www.google.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
+        ):
+            try:
+                answer = requests.get(url, params=params, headers=BROWSER_UA, timeout=20)
+                out(f"      {engine}: {answer.status_code}, {len(answer.text)} таңба, "
+                    f"uddg={answer.text.count('uddg=')}, mp3={answer.text.count('.mp3')}, "
+                    f"agugai={answer.text.count('agugai')}")
+            except Exception as exc:
+                out(f"      {engine}: қате {exc}")
+
+    karakalpak = search_web_songs("Тимур Досжанов Qaraqalpaq", 2)
+    out("   қарақалпақша сайттар сынағы («Тимур Досжанов Qaraqalpaq»): "
+        + (f"{len(karakalpak)} сілтеме" if karakalpak else "табылмады"))
+    if not karakalpak:
+        ok = False
+
+    uzbek = search_web_songs("Ozoda Nursaidova Farqi yo'q", 2)
+    out("   өзбекше сайттар сынағы («Ozoda Nursaidova Farqi yo'q»): "
+        + (f"{len(uzbek)} сілтеме" if uzbek else "табылмады"))
+    if not uzbek:
+        ok = False
 
     query = QUERIES[-1]
     results = found.get(query) or search_songs(query)
