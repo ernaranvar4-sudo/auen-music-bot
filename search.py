@@ -21,6 +21,9 @@ from sources import (
     search_google,
     search_itunes,
     search_itunes_artist,
+    search_kazmuz,
+    search_muzlem,
+    search_uzhits,
     search_web_songs,
 )
 from translit import to_latin
@@ -252,7 +255,7 @@ def _collect(query: str, artist_hint: str = "", use_web: bool = False):
     for variant in build_variants(query):
         tasks.extend(_source_tasks(variant))
 
-    pool = ThreadPoolExecutor(max_workers=15)
+    pool = ThreadPoolExecutor(max_workers=18)
     direct_futures = [
         pool.submit(search_archive, query, 6, artist_hint),
         pool.submit(search_audius, query, 6, artist_hint),
@@ -261,7 +264,12 @@ def _collect(query: str, artist_hint: str = "", use_web: bool = False):
     ]
     if use_web:
         # The music sites of Kazakhstan, Karakalpakstan and Uzbekistan: the rare songs live here.
-        direct_futures.append(pool.submit(search_web_songs, query, 4, artist_hint))
+        direct_futures += [
+            pool.submit(search_kazmuz, query, 3, artist_hint),
+            pool.submit(search_muzlem, query, 3, artist_hint),
+            pool.submit(search_uzhits, query, 3, artist_hint),
+            pool.submit(search_web_songs, query, 4, artist_hint),
+        ]
     if artist_hint:
         # The artist's own catalogue in every place that keeps one.
         direct_futures += [

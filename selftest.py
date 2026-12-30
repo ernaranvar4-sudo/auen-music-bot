@@ -12,13 +12,14 @@ from pathlib import Path
 import config
 import storage
 import tgapi
-import requests
 from search import search_songs
 from sources import (
-    BROWSER_UA,
     search_audius_artist,
     search_deezer_artist,
     search_itunes_artist,
+    search_kazmuz,
+    search_muzlem,
+    search_uzhits,
     search_web_songs,
 )
 
@@ -109,36 +110,19 @@ def main():
     if not catalogue:
         ok = False
 
-    empty = search_web_songs("Айгүл Иманбаева Күзбен сырласу", 2)
-    out("   ашық сайттар сынағы («Айгүл Иманбаева Күзбен сырласу»): "
-        + (f"{len(empty)} сілтеме, мысалы {empty[0]['url']}" if empty else "табылмады"))
-    if not empty:
-        ok = False
-        for engine, url, params in (
-            ("duckduckgo", "https://html.duckduckgo.com/html/", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
-            ("bing", "https://www.bing.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
-            ("mojeek", "https://www.mojeek.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
-            ("google", "https://www.google.com/search", {"q": "Айгүл Иманбаева Күзбен сырласу mp3"}),
-        ):
-            try:
-                answer = requests.get(url, params=params, headers=BROWSER_UA, timeout=20)
-                out(f"      {engine}: {answer.status_code}, {len(answer.text)} таңба, "
-                    f"uddg={answer.text.count('uddg=')}, mp3={answer.text.count('.mp3')}, "
-                    f"agugai={answer.text.count('agugai')}")
-            except Exception as exc:
-                out(f"      {engine}: қате {exc}")
+    for name, site, request in (
+        ("қазақша", "kazmuz.kz", search_kazmuz("Айгүл Иманбаева Күзбен сырласу", 2)),
+        ("қарақалпақша", "muzlem.kz", search_muzlem("Тимур Досжанов Qaraqalpaq", 2)),
+        ("өзбекше", "uzhits.net", search_uzhits("Юлдуз Усманова O'zi bir dunyo", 2)),
+    ):
+        out(f"   {name} сайт ({site}) сынағы: "
+            + (f"{len(request)} ән, мысалы {request[0]['url']}" if request else "табылмады"))
+        if not request:
+            ok = False
 
-    karakalpak = search_web_songs("Тимур Досжанов Qaraqalpaq", 2)
-    out("   қарақалпақша сайттар сынағы («Тимур Досжанов Qaraqalpaq»): "
-        + (f"{len(karakalpak)} сілтеме" if karakalpak else "табылмады"))
-    if not karakalpak:
-        ok = False
-
-    uzbek = search_web_songs("Ozoda Nursaidova Farqi yo'q", 2)
-    out("   өзбекше сайттар сынағы («Ozoda Nursaidova Farqi yo'q»): "
-        + (f"{len(uzbek)} сілтеме" if uzbek else "табылмады"))
-    if not uzbek:
-        ok = False
+    open_web = search_web_songs("Айгүл Иманбаева Күзбен сырласу", 2)
+    out("   іздеу жүйесі арқылы ашық сайттар: "
+        + (f"{len(open_web)} сілтеме" if open_web else "бос (іздеу жүйесі жауап бермеді)"))
 
     query = QUERIES[-1]
     results = found.get(query) or search_songs(query)

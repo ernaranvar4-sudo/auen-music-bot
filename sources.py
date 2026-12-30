@@ -371,12 +371,16 @@ def search_deezer_artist(artist: str, limit: int = 10):
 # --- the open web: Kazakh, Karakalpak and Uzbek music sites -----------------
 
 DDG = "https://html.duckduckgo.com/html/"
-MP3 = re.compile(r"(?:https?:)?//[^\s\"'<>()]+?\.mp3[^\s\"'<>()]*|/[^\s\"'<>()]+?\.mp3[^\s\"'<>()]*", re.I)
+KAZMUZ = "https://kazmuz.kz"
+MUZLEM = "https://muzlem.kz"
+UZHITS = "https://uzhits.net"
+MP3 = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.mp3[^\s\"'<>]*|/[^\s\"'<>]+?\.mp3[^\s\"'<>]*", re.I)
 SEARCH_SKIP = (
     "youtube.com", "youtu.be", "soundcloud.com", "music.apple.com", "spotify.com",
     "deezer.com", "discogs.com", "wikipedia.org", "genius.com", "amazon.",
     "facebook.com", "instagram.com", "tiktok.com", "vk.com", "ok.ru", "music.163.com",
 )
+SITE_TIMEOUT = 10
 
 
 def _web_links(query: str, limit: int = 8):
@@ -404,10 +408,10 @@ def _web_links(query: str, limit: int = 8):
     return links
 
 
-def _page_songs(page: str):
+def _page_songs(page: str, timeout: int = SITE_TIMEOUT):
     """The song files a music page can play, the full one before its cut or preview."""
     try:
-        response = requests.get(page, timeout=TIMEOUT, headers=BROWSER_UA)
+        response = requests.get(page, timeout=timeout, headers=BROWSER_UA)
         if response.status_code != 200:
             return []
         html = response.text
@@ -415,7 +419,7 @@ def _page_songs(page: str):
         return []
     every = []
     for match in MP3.finditer(html):
-        raw = match.group(0).replace("\\/", "/").replace("&amp;", "&")
+        raw = match.group(0).rstrip(").,;'\"").replace("\\/", "/").replace("&amp;", "&")
         if raw.startswith("//"):
             raw = "https:" + raw
         url = urllib.parse.urljoin(page, raw)
@@ -439,6 +443,23 @@ def _query_parts(query: str, artist_hint: str):
     return artist, song
 
 
+def _web_candidate(file_url: str, artist: str, song: str):
+    return {
+        "id": f"web:{hashlib.md5(file_url.encode()).hexdigest()[:12]}",
+        "source": "web",
+        "title": f"{artist} - {song}" if artist else song,
+        "artist": artist,
+        "song": song,
+        "duration": None,
+        "url": file_url,
+        "direct": True,
+    }
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", to_latin(str(text or "")).lower()).strip("-")
+
+
 def search_web_songs(query: str, limit: int = 4, artist_hint: str = ""):
     """The song on the music sites of Kazakhstan, Karakalpakstan and Uzbekistan."""
     artist, song = _query_parts(query, artist_hint)
@@ -450,20 +471,87 @@ def search_web_songs(query: str, limit: int = 4, artist_hint: str = ""):
             if file_url in seen:
                 continue
             seen.add(file_url)
-            candidates.append({
-                "id": f"web:{hashlib.md5(file_url.encode()).hexdigest()[:12]}",
-                "source": "web",
-                "title": f"{artist} - {song}" if artist else song,
-                "artist": artist,
-                "song": song,
-                "duration": None,
-                "url": file_url,
-                "direct": True,
-            })
+            candidates.append(_web_candidate(file_url, artist, song))
             break
         if len(candidates) >= limit:
             break
     return candidates
+
+
+def search_kazmuz(query: str, limit: int = 3, artist_hint: str = ""):
+    """kazmuz.kz: the Kazakh catalogue, where every song has its own page and its own mp3."""
+    artist, song = _query_parts(query, artist_hint)
+    if not song:
+        return []
+    slugs = [_slug(f"{artist} {song}" if artist else song)]
+    if artist:
+        slugs.append(_slug(song))
+    candidates, seen = [], set()
+    for slug in slugs:
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        for file_url in _page_songs(f"{KAZMUZ}/track/{slug}")[:1]:
+            candidates.append(_web_candidate(file_url, artist, song))
+        if len(candidates) >= limit:
+            break
+    return candidates
+
+
+def _site_search(url: str, data: dict, pattern: str, query: str, artist_hint: str,
+                 limit: int = 3, method: str = "get"):
+    """A music site's own search: its result pages, then the mp3 of the first song on each."""
+    artist, song = _query_parts(query, artist_hint)
+    if not song:
+        return []
+    try:
+        if method == "post":
+            response = requests.post(url, data=data, timeout=SITE_TIMEOUT, headers=BROWSER_UA)
+        else:
+            response = requests.get(url, params=data, timeout=SITE_TIMEOUT, headers=BROWSER_UA)
+        if response.status_code != 200:
+            return []
+        html = response.text
+    except Exception:
+        return []
+
+    origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(url))
+    pages = []
+    for match in re.finditer(pattern, html):
+        page = urllib.parse.urljoin(origin, match.group(1))
+        if page not in pages:
+            pages.append(page)
+        if len(pages) >= 4:
+            break
+    candidates = []
+    for page in pages:
+        files = _page_songs(page)
+        if not files:
+            continue
+        candidates.append(_web_candidate(files[0], artist, song))
+        if len(candidates) >= limit:
+            break
+    return candidates
+
+
+def search_muzlem(query: str, limit: int = 3, artist_hint: str = ""):
+    """muzlem.kz: Kazakh and Karakalpak songs, through the site's own search."""
+    return _site_search(
+        f"{MUZLEM}/search",
+        {"do": "search", "subaction": "search", "text": query},
+        r'href="(?:https?://muzlem\.kz)?(/mp3/[^"]+?/)"',
+        query, artist_hint, limit, method="post",
+    )
+
+
+def search_uzhits(query: str, limit: int = 3, artist_hint: str = ""):
+    """uzhits.net: the Uzbek catalogue, through the site's own search."""
+    return _site_search(
+        f"{UZHITS}/index.php",
+        {"do": "search", "subaction": "search", "story": query},
+        r'href="(?:https?://uzhits\.net)?(/mp3/[^"]+?\.html)"',
+        query, artist_hint, limit,
+    )
 
 
 # --- MusicBrainz -----------------------------------------------------------
