@@ -14,6 +14,8 @@ import urllib.parse
 
 import requests
 
+from translit import to_latin
+
 TIMEOUT = 20
 UA = {"User-Agent": "Mozilla/5.0 (AuenMusicBot)"}
 BROWSER_UA = {
@@ -28,6 +30,19 @@ MUSIC_HOSTS = ("soundcloud.com/", "youtube.com/watch", "youtu.be/", "music.youtu
 
 def _clean(text) -> str:
     return " ".join(str(text or "").split())
+
+
+def _norm_name(text) -> str:
+    """The name in Latin letters, so «Кино» and «KINO» are the same artist."""
+    return " ".join(re.sub(r"[^\w\s]", " ", to_latin(str(text or "")).lower()).split())
+
+
+def _same_artist(wanted: str, name: str) -> bool:
+    """The catalogue entry names this artist, not just some song with the same word."""
+    wanted, name = _norm_name(wanted), _norm_name(name)
+    if not wanted or not name:
+        return False
+    return name == wanted or wanted in name or name in wanted
 
 
 def _split_title(title: str, creator: str):
@@ -117,6 +132,24 @@ def _archive_item(identifier: str, doc: dict, artist_hint: str = ""):
 
 # --- Audius ----------------------------------------------------------------
 
+def _audius_candidate(track: dict, artist_hint: str = ""):
+    track_id = track.get("id")
+    song = _clean(track.get("title"))
+    if not track_id or not song:
+        return None
+    artist = _clean((track.get("user") or {}).get("name")) or artist_hint
+    return {
+        "id": f"audius:{track_id}",
+        "source": "audius",
+        "title": f"{artist} — {song}" if artist else song,
+        "artist": artist,
+        "song": song,
+        "duration": track.get("duration") or None,
+        "url": f"https://api.audius.co/v1/tracks/{track_id}/stream?app_name=auen_music_bot",
+        "direct": True,
+    }
+
+
 def search_audius(query: str, limit: int = 5, artist_hint: str = ""):
     """Audius: a free music network with an open HTTP API and no key needed."""
     try:
@@ -132,25 +165,70 @@ def search_audius(query: str, limit: int = 5, artist_hint: str = ""):
 
     candidates = []
     for track in tracks[:limit]:
-        track_id = track.get("id")
-        song = _clean(track.get("title"))
-        if not track_id or not song:
-            continue
-        artist = _clean((track.get("user") or {}).get("name")) or artist_hint
-        candidates.append({
-            "id": f"audius:{track_id}",
-            "source": "audius",
-            "title": f"{artist} — {song}" if artist else song,
-            "artist": artist,
-            "song": song,
-            "duration": track.get("duration") or None,
-            "url": f"https://api.audius.co/v1/tracks/{track_id}/stream?app_name=auen_music_bot",
-            "direct": True,
-        })
+        candidate = _audius_candidate(track, artist_hint)
+        if candidate:
+            candidates.append(candidate)
     return candidates
 
 
+def search_audius_artist(artist: str, limit: int = 8):
+    """Audius: this artist's own page and everything on it."""
+    try:
+        response = requests.get(
+            "https://api.audius.co/v1/users/search",
+            params={"query": artist, "app_name": "auen_music_bot"},
+            timeout=TIMEOUT,
+            headers=UA,
+        )
+        users = response.json().get("data") or []
+    except Exception:
+        return []
+
+    candidates = []
+    for user in users[:5]:
+        name = _clean(user.get("name")) or _clean(user.get("handle"))
+        user_id = user.get("id")
+        if not user_id or not _same_artist(artist, name):
+            continue
+        try:
+            tracks = requests.get(
+                f"https://api.audius.co/v1/users/{user_id}/tracks",
+                params={"app_name": "auen_music_bot"},
+                timeout=TIMEOUT,
+                headers=UA,
+            ).json().get("data") or []
+        except Exception:
+            continue
+        for track in tracks[:limit]:
+            candidate = _audius_candidate(track, artist)
+            if candidate:
+                candidates.append(candidate)
+        if len(candidates) >= limit:
+            break
+    return candidates[:limit]
+
+
 # --- iTunes (Apple Music) --------------------------------------------------
+
+def _itunes_candidate(item: dict, artist_hint: str = ""):
+    preview = item.get("previewUrl")
+    song = _clean(item.get("trackName"))
+    if not preview or not song:
+        return None
+    artist = _clean(item.get("artistName")) or artist_hint
+    duration = item.get("trackTimeMillis")
+    return {
+        "id": f"itunes:{item.get('trackId') or preview[-40:]}",
+        "source": "itunes",
+        "title": f"{artist} - {song}" if artist else song,
+        "artist": artist,
+        "song": song,
+        "duration": int(duration / 1000) if duration else None,
+        "url": preview,
+        "direct": True,
+        "preview": True,
+    }
+
 
 def search_itunes(query: str, limit: int = 8, artist_hint: str = ""):
     """iTunes Search API: real catalogue entries with a short playable preview."""
@@ -169,27 +247,69 @@ def search_itunes(query: str, limit: int = 8, artist_hint: str = ""):
 
     candidates = []
     for item in items:
-        preview = item.get("previewUrl")
-        song = _clean(item.get("trackName"))
-        if not preview or not song:
-            continue
-        artist = _clean(item.get("artistName")) or artist_hint
-        duration = item.get("trackTimeMillis")
-        candidates.append({
-            "id": f"itunes:{item.get('trackId') or preview[-40:]}",
-            "source": "itunes",
-            "title": f"{artist} - {song}" if artist else song,
-            "artist": artist,
-            "song": song,
-            "duration": int(duration / 1000) if duration else None,
-            "url": preview,
-            "direct": True,
-            "preview": True,
-        })
+        candidate = _itunes_candidate(item, artist_hint)
+        if candidate:
+            candidates.append(candidate)
     return candidates
 
 
+def search_itunes_artist(artist: str, limit: int = 10):
+    """iTunes: this artist's own catalogue, every song with its preview."""
+    try:
+        found = requests.get(
+            "https://itunes.apple.com/search",
+            params={"term": artist, "media": "music", "entity": "musicArtist", "limit": 5},
+            timeout=TIMEOUT,
+            headers=UA,
+        ).json().get("results") or []
+    except Exception:
+        return []
+
+    for item in found:
+        artist_id = item.get("artistId")
+        if not artist_id or not _same_artist(artist, item.get("artistName")):
+            continue
+        try:
+            rows = requests.get(
+                "https://itunes.apple.com/lookup",
+                params={"id": artist_id, "entity": "song", "limit": limit},
+                timeout=TIMEOUT,
+                headers=UA,
+            ).json().get("results") or []
+        except Exception:
+            continue
+        candidates = []
+        for row in rows:
+            if row.get("wrapperType") not in (None, "track"):
+                continue
+            candidate = _itunes_candidate(row, artist)
+            if candidate:
+                candidates.append(candidate)
+        if candidates:
+            return candidates[:limit]
+    return []
+
+
 # --- Deezer ----------------------------------------------------------------
+
+def _deezer_candidate(item: dict, artist_hint: str = ""):
+    preview = item.get("preview")
+    song = _clean(item.get("title"))
+    if not preview or not song:
+        return None
+    artist = _clean((item.get("artist") or {}).get("name")) or artist_hint
+    return {
+        "id": f"deezer:{item.get('id') or preview[-40:]}",
+        "source": "deezer",
+        "title": f"{artist} - {song}" if artist else song,
+        "artist": artist,
+        "song": song,
+        "duration": item.get("duration") or None,
+        "url": preview,
+        "direct": True,
+        "preview": True,
+    }
+
 
 def search_deezer(query: str, limit: int = 8, artist_hint: str = ""):
     """Deezer's open catalogue search: a short playable preview for every track."""
@@ -206,23 +326,45 @@ def search_deezer(query: str, limit: int = 8, artist_hint: str = ""):
 
     candidates = []
     for item in items:
-        preview = item.get("preview")
-        song = _clean(item.get("title"))
-        if not preview or not song:
-            continue
-        artist = _clean((item.get("artist") or {}).get("name")) or artist_hint
-        candidates.append({
-            "id": f"deezer:{item.get('id') or preview[-40:]}",
-            "source": "deezer",
-            "title": f"{artist} - {song}" if artist else song,
-            "artist": artist,
-            "song": song,
-            "duration": item.get("duration") or None,
-            "url": preview,
-            "direct": True,
-            "preview": True,
-        })
+        candidate = _deezer_candidate(item, artist_hint)
+        if candidate:
+            candidates.append(candidate)
     return candidates
+
+
+def search_deezer_artist(artist: str, limit: int = 10):
+    """Deezer: the artist's most played tracks, each one with its preview."""
+    try:
+        found = requests.get(
+            "https://api.deezer.com/search/artist",
+            params={"q": artist, "limit": 5},
+            timeout=TIMEOUT,
+            headers=UA,
+        ).json().get("data") or []
+    except Exception:
+        return []
+
+    for item in found:
+        artist_id = item.get("id")
+        if not artist_id or not _same_artist(artist, item.get("name")):
+            continue
+        try:
+            tracks = requests.get(
+                f"https://api.deezer.com/artist/{artist_id}/top",
+                params={"limit": limit},
+                timeout=TIMEOUT,
+                headers=UA,
+            ).json().get("data") or []
+        except Exception:
+            continue
+        candidates = []
+        for track in tracks[:limit]:
+            candidate = _deezer_candidate(track, artist)
+            if candidate:
+                candidates.append(candidate)
+        if candidates:
+            return candidates[:limit]
+    return []
 
 
 # --- MusicBrainz -----------------------------------------------------------

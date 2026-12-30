@@ -13,6 +13,7 @@ import config
 import storage
 import tgapi
 from search import search_songs
+from sources import search_audius_artist, search_deezer_artist, search_itunes_artist
 
 import bot
 
@@ -90,6 +91,15 @@ def main():
     out("   әншінің әндері сынағы («Кино — Жоқ ән аты»): "
         + (f"{len(kino)} ән, мысалы {bot.button_label(kino[0])}" if kino else "табылмады"))
     if not kino:
+        ok = False
+
+    catalogue = (search_itunes_artist("Кино", 5)
+                 + search_deezer_artist("Кино", 5)
+                 + search_audius_artist("Кино", 5))
+    found_in = sorted({item["source"] for item in catalogue})
+    out("   әнші каталогы сынағы («Кино»): "
+        + (f"{len(catalogue)} ән ({', '.join(found_in)})" if catalogue else "табылмады"))
+    if not catalogue:
         ok = False
 
     query = QUERIES[-1]

@@ -10,24 +10,27 @@ import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from audio import probe
+from audio import _cookies_args, probe
 from sources import (
     musicbrainz_names,
     search_archive,
     search_audius,
+    search_audius_artist,
     search_deezer,
+    search_deezer_artist,
     search_google,
     search_itunes,
+    search_itunes_artist,
 )
 from translit import to_latin
 
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 
-SEARCH_LIMIT = 8
+SEARCH_LIMIT = 12
 CALL_TIMEOUT = 28
-TOTAL_BUDGET = 45.0
-MAX_RESULTS = 24
-PLAYABLE_LIMIT = 24
+TOTAL_BUDGET = 52.0
+MAX_RESULTS = 36
+PLAYABLE_LIMIT = 30
 PROBE_WORKERS = 16
 PROBE_BUDGET = 32.0
 PROBE_PER_SOURCE = 18
@@ -140,8 +143,8 @@ def _source_tasks(variant: str):
 def _run_search(query: str):
     cmd = YTDLP + [
         "-J", "--flat-playlist", "--no-warnings", "--ignore-errors",
-        "--socket-timeout", "12", "--retries", "1", query,
-    ]
+        "--socket-timeout", "12", "--retries", "1",
+    ] + _cookies_args() + [query]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
     except Exception:
@@ -248,13 +251,20 @@ def _collect(query: str, artist_hint: str = ""):
     for variant in build_variants(query):
         tasks.extend(_source_tasks(variant))
 
-    pool = ThreadPoolExecutor(max_workers=12)
+    pool = ThreadPoolExecutor(max_workers=14)
     direct_futures = [
-        pool.submit(search_archive, query, 4, artist_hint),
-        pool.submit(search_audius, query, 4, artist_hint),
-        pool.submit(search_itunes, query, 6, artist_hint),
-        pool.submit(search_deezer, query, 6, artist_hint),
+        pool.submit(search_archive, query, 6, artist_hint),
+        pool.submit(search_audius, query, 6, artist_hint),
+        pool.submit(search_itunes, query, 10, artist_hint),
+        pool.submit(search_deezer, query, 10, artist_hint),
     ]
+    if artist_hint:
+        # The artist's own catalogue in every place that keeps one.
+        direct_futures += [
+            pool.submit(search_audius_artist, artist_hint, 8),
+            pool.submit(search_itunes_artist, artist_hint, 10),
+            pool.submit(search_deezer_artist, artist_hint, 10),
+        ]
     futures = {pool.submit(_run_search, task_query): source for source, task_query in tasks}
     deadline = time.time() + TOTAL_BUDGET
     try:
@@ -272,7 +282,7 @@ def _collect(query: str, artist_hint: str = ""):
         pass
     for future in direct_futures:
         try:
-            raw.extend(future.result(timeout=10))
+            raw.extend(future.result(timeout=max(2.0, deadline + 8 - time.time())))
         except Exception:
             continue
     pool.shutdown(wait=False, cancel_futures=True)
