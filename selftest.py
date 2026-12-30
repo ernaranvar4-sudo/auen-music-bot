@@ -13,7 +13,12 @@ import config
 import storage
 import tgapi
 from search import search_songs
-from sources import search_audius_artist, search_deezer_artist, search_itunes_artist
+from sources import (
+    search_audius_artist,
+    search_deezer_artist,
+    search_itunes_artist,
+    search_web_songs,
+)
 
 import bot
 
@@ -101,6 +106,17 @@ def main():
         + (f"{len(catalogue)} ән ({', '.join(found_in)})" if catalogue else "табылмады"))
     if not catalogue:
         ok = False
+
+    for name, web_query in (
+        ("қазақша", "Айгүл Иманбаева Күзбен сырласу"),
+        ("қарақалпақша", "Тимур Досжанов Qaraqalpaq"),
+        ("өзбекше", "Ozoda Nursaidova Farqi yo'q"),
+    ):
+        web = search_web_songs(web_query, 2)
+        out(f"   {name} сайттар сынағы («{web_query}»): "
+            + (f"{len(web)} сілтеме, мысалы {web[0]['url']}" if web else "табылмады"))
+        if not web:
+            ok = False
 
     query = QUERIES[-1]
     results = found.get(query) or search_songs(query)

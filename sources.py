@@ -6,6 +6,7 @@ MusicBrainz only says how the artist and the song are spelled in its catalogue �
 its answers are used to widen the search, not as songs themselves.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -365,6 +366,104 @@ def search_deezer_artist(artist: str, limit: int = 10):
         if candidates:
             return candidates[:limit]
     return []
+
+
+# --- the open web: Kazakh, Karakalpak and Uzbek music sites -----------------
+
+DDG = "https://html.duckduckgo.com/html/"
+MP3 = re.compile(r"(?:https?:)?//[^\s\"'<>()]+?\.mp3[^\s\"'<>()]*|/[^\s\"'<>()]+?\.mp3[^\s\"'<>()]*", re.I)
+SEARCH_SKIP = (
+    "youtube.com", "youtu.be", "soundcloud.com", "music.apple.com", "spotify.com",
+    "deezer.com", "discogs.com", "wikipedia.org", "genius.com", "amazon.",
+    "facebook.com", "instagram.com", "tiktok.com", "vk.com", "ok.ru", "music.163.com",
+)
+
+
+def _web_links(query: str, limit: int = 8):
+    """Pages about the song: DuckDuckGo's plain HTML page, which answers a server too."""
+    try:
+        response = requests.get(DDG, params={"q": query, "kl": "wt-wt"}, timeout=TIMEOUT, headers=BROWSER_UA)
+        if response.status_code != 200:
+            return []
+        html = response.text
+    except Exception:
+        return []
+
+    links = []
+    for match in re.finditer(r'href="(//duckduckgo\.com/l/\?uddg=[^"]+)"', html):
+        target = urllib.parse.parse_qs(urllib.parse.urlparse("https:" + match.group(1)).query).get("uddg", [""])[0]
+        if not target.startswith("http"):
+            continue
+        host = urllib.parse.urlparse(target).netloc.lower()
+        if any(skip in host for skip in SEARCH_SKIP):
+            continue
+        if target not in links:
+            links.append(target)
+        if len(links) >= limit:
+            break
+    return links
+
+
+def _page_songs(page: str):
+    """The song files a music page can play, the full one before its cut or preview."""
+    try:
+        response = requests.get(page, timeout=TIMEOUT, headers=BROWSER_UA)
+        if response.status_code != 200:
+            return []
+        html = response.text
+    except Exception:
+        return []
+    every = []
+    for match in MP3.finditer(html):
+        raw = match.group(0).replace("\\/", "/").replace("&amp;", "&")
+        if raw.startswith("//"):
+            raw = "https:" + raw
+        url = urllib.parse.urljoin(page, raw)
+        if url.startswith("http") and url not in every:
+            every.append(url)
+    whole = [url for url in every if not any(word in url.lower() for word in ("cut", "preview", "sample", "trial"))]
+    return (whole or every)[:3]
+
+
+def _query_parts(query: str, artist_hint: str):
+    """How the request reads: the artist and the song, with the artist taken out of the song."""
+    artist, song = _split_title(query, artist_hint or "")
+    if artist_hint and not artist:
+        artist = artist_hint
+    if artist_hint and _same_artist(artist_hint, artist):
+        artist = artist_hint
+    if artist_hint and query.lower().startswith(artist_hint.lower()):
+        rest = query[len(artist_hint):].strip(" -–—|:")
+        if rest:
+            song = rest
+    return artist, song
+
+
+def search_web_songs(query: str, limit: int = 4, artist_hint: str = ""):
+    """The song on the music sites of Kazakhstan, Karakalpakstan and Uzbekistan."""
+    artist, song = _query_parts(query, artist_hint)
+    if not song:
+        return []
+    candidates, seen = [], set()
+    for page in _web_links(f"{query} mp3 скачать"):
+        for file_url in _page_songs(page):
+            if file_url in seen:
+                continue
+            seen.add(file_url)
+            candidates.append({
+                "id": f"web:{hashlib.md5(file_url.encode()).hexdigest()[:12]}",
+                "source": "web",
+                "title": f"{artist} - {song}" if artist else song,
+                "artist": artist,
+                "song": song,
+                "duration": None,
+                "url": file_url,
+                "direct": True,
+            })
+            break
+        if len(candidates) >= limit:
+            break
+    return candidates
 
 
 # --- MusicBrainz -----------------------------------------------------------

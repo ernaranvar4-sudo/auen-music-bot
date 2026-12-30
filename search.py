@@ -21,6 +21,7 @@ from sources import (
     search_google,
     search_itunes,
     search_itunes_artist,
+    search_web_songs,
 )
 from translit import to_latin
 
@@ -35,7 +36,7 @@ PROBE_WORKERS = 16
 PROBE_BUDGET = 32.0
 PROBE_PER_SOURCE = 18
 SOURCE_FAIL_LIMIT = 5
-PROBE_ORDER = ("archive", "audius", "soundcloud", "deezer", "itunes", "youtube_music", "youtube")
+PROBE_ORDER = ("archive", "web", "audius", "soundcloud", "deezer", "itunes", "youtube_music", "youtube")
 
 NOISE = (
     "official", "officiel", "video", "audio", "lyrics", "lyric", "visualizer",
@@ -178,7 +179,7 @@ def _score(candidate: dict, query_norm: str) -> float:
     source = candidate["source"]
     if source in ("deezer", "itunes"):
         score -= 0.4  # a half minute preview comes after the whole track
-    elif source in ("archive", "audius", "soundcloud"):
+    elif source in ("archive", "audius", "soundcloud", "web"):
         score += 0.3
     elif source == "youtube_music":
         score += 0.2
@@ -244,20 +245,23 @@ def _query_stages(base: str, artist=None, song=None):
     return stages
 
 
-def _collect(query: str, artist_hint: str = ""):
+def _collect(query: str, artist_hint: str = "", use_web: bool = False):
     """Everything every source knows about one query."""
     raw = []
     tasks = []
     for variant in build_variants(query):
         tasks.extend(_source_tasks(variant))
 
-    pool = ThreadPoolExecutor(max_workers=14)
+    pool = ThreadPoolExecutor(max_workers=15)
     direct_futures = [
         pool.submit(search_archive, query, 6, artist_hint),
         pool.submit(search_audius, query, 6, artist_hint),
         pool.submit(search_itunes, query, 10, artist_hint),
         pool.submit(search_deezer, query, 10, artist_hint),
     ]
+    if use_web:
+        # The music sites of Kazakhstan, Karakalpakstan and Uzbekistan: the rare songs live here.
+        direct_futures.append(pool.submit(search_web_songs, query, 4, artist_hint))
     if artist_hint:
         # The artist's own catalogue in every place that keeps one.
         direct_futures += [
@@ -316,17 +320,17 @@ def search_songs(query: str, artist=None, song=None, want: int = PLAYABLE_LIMIT)
     raw = []
     tried = set()
 
-    def collect(queries, hint=""):
-        for one in queries:
+    def collect(queries, hint="", use_web=False):
+        for index, one in enumerate(queries):
             key = _norm(one)
             if not key or key in tried:
                 continue
             tried.add(key)
-            raw.extend(_collect(one, hint))
+            raw.extend(_collect(one, hint, use_web and index == 0))
         return _prepare(raw, base)
 
     stages = _query_stages(base, artist, song)
-    ranked = collect(stages[0], artist or "")
+    ranked = collect(stages[0], artist or "", use_web=True)
     for stage in stages[1:]:
         if len(ranked) >= want:
             break
