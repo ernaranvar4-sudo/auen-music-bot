@@ -1,0 +1,43 @@
+selftest at 2026-12-30T17:12:44.290260+00:00
+getMe: AuenAnBot
+
+[Айгүл Іманбаева] табылды: 2 (99.6 с)
+   дереккөздер: itunes=1, web=1
+   1. Nurlan Alimzhanov - Кеңістік (feat. Айгүл Иманбаева) [236с, itunes] https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/45/98/8c/45988ce0-be53-59fb-a3eb-e1988f1ff242/mzaf_2495069157843453263.plus.aac.p.m4a
+   2. Айгүл Іманбаева [Noneс, web] https://muzlem.kz/api/download/12789.mp3
+
+[Кино группа крови] табылды: 30 (22.9 с)
+   дереккөздер: archive=5, audius=1, deezer=5, itunes=1, soundcloud=18
+   1. Кино - Группа крови [287с, soundcloud] https://soundcloud.com/dimitri-liparteliani/yc3penux0ksc
+   2. КИНО - Группа Крови ( Черновик ) [288с, soundcloud] https://soundcloud.com/chupikx228/kino-gruppa-krovi-chernovik
+   3. Виктор Цой(КИНО) - Группа крови [282с, soundcloud] https://soundcloud.com/blackout-54469855/gruppa-krovi-na-rukave
+   4. КИНО - Группа Крови (1988) [demos + lives] [366с, archive] https://archive.org/download/gruppa-krovi-kino-1988/1988%20-%20%D0%93%D1%80%D1%83%D0%BF%D0%BF%D0%B0%20%D0%9A%D1%80%D0%BE%D0%B2%D0%B8%20%28MKK881CD%29/1.%20%D0%90%D0%BB%D1%8C%D0%B1%D0%BE%D0%BC/04.%20%D0%A1%D0%BF%D0%BE%D0%BA%D0%BE%D0%B9%D0%BD%D0%B0%D1%8F%20%D0%BD%D0%BE%D1%87%D1%8C.mp3
+   5. Jacku - Кино - Группа крови (Игла) Kino - Blood t [191с, audius] https://api.audius.co/v1/tracks/93280/stream?app_name=auen_music_bot
+
+[Coldplay Yellow] табылды: 30 (12.5 с)
+   дереккөздер: archive=2, audius=3, deezer=3, itunes=5, soundcloud=17
+   1. Coldplay - Yellow [257с, soundcloud] https://soundcloud.com/archelle-425093208/coldplay-yellow
+   2. Coldplay - Yellow (danzen Hard Techno Bootleg) [266с, soundcloud] https://soundcloud.com/danzen_offiziell/yellowremix
+   3. Coldplay - Yellow (MBP Edit) [231с, soundcloud] https://soundcloud.com/mbp-official/coldplay-yellow-mbp
+   4. ℭ𝔬𝔩𝔡𝔓𝔩𝔞𝔶 - 𝔜𝔢𝔩𝔩𝔬𝔴 (𝔢𝔡𝔦𝔱 𝔞𝔲𝔡𝔦𝔬) [53с, soundcloud] https://soundcloud.com/alyssa-laflamme-928471602/coldplay-yellow-edit-audio
+   5. Coldplay - Yellow (Labrynth Remix) [184с, soundcloud] https://soundcloud.com/labrynthofficial/yellow
+
+[бос сұраныс тексерісі] табылды: 30
+
+Нақты сұраныс сынағы: «Кино — Группа крови» → табылды: Кино — Группа крови
+   бөлгішсіз «Кино группа крови» → қарапайым іздеу (дұрыс)
+   әншінің әндері сынағы («Кино — Жоқ ән аты»): 8 ән, мысалы Кино - Группа крови
+   әнші каталогы сынағы («Кино»): 10 ән (deezer, itunes)
+   қазақша сайт (kazmuz.kz) сынағы: 1 ән, мысалы https://download.kazmuz.kz/files/songs/aigul_imanbaeva_-_kuzben_syrlasu[www.kazmuz.kz].mp3
+   қарақалпақша сайт (muzlem.kz) сынағы: 2 ән, мысалы https://muzlem.kz/api/download/12789.mp3
+   өзбекше сайт (uzhits.net) сынағы: 1 ән, мысалы https://uzhits.net/upload7/files/2025-09/yulduz-usmanova-ozi-bir-dunyo_(uzhits.net).mp3
+   іздеу жүйесі арқылы ашық сайттар: бос (іздеу жүйесі жауап бермеді)
+
+Толық ағын сынағы: тізімнен 1-ән таңдалды — Coldplay — Yellow [soundcloud]
+   [log] song sent: Coldplay - Yellow [soundcloud]
+   нәтиже: әнді жіберді (62.3 с)
+   тізім хабарламасы: өшірілді
+   «Ән ізделіп жатыр... 🎵» хабарламасы: өшірілді
+   екінші басуды бұғаттау: бірінші басу=қабылданды, екінші басу=еленбейді
+
+RESULT: ALL OK
