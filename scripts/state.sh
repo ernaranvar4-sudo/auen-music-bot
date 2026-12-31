@@ -17,6 +17,11 @@ case "${1:-}" in
       else
         echo "state branch has no database yet"
       fi
+      if [ -f "$STATE_DIR/nagyz_stats.json" ]; then
+        mkdir -p nagyz/data
+        cp "$STATE_DIR/nagyz_stats.json" nagyz/data/stats.json
+        echo "nagyz state restored"
+      fi
     else
       echo "no state branch yet"
     fi
@@ -24,7 +29,7 @@ case "${1:-}" in
     ;;
 
   save)
-    if [ ! -f data/state.db ]; then
+    if [ ! -f data/state.db ] && [ ! -f nagyz/data/stats.json ]; then
       echo "nothing to save"
       exit 0
     fi
@@ -34,10 +39,24 @@ case "${1:-}" in
       git -C "$STATE_DIR" init -q
       git -C "$STATE_DIR" checkout -q -b state
     fi
-    cp data/state.db "$STATE_DIR/state.db"
     git -C "$STATE_DIR" config user.name "music-bot"
     git -C "$STATE_DIR" config user.email "music-bot@users.noreply.github.com"
-    git -C "$STATE_DIR" add state.db
+    added=""
+    if [ -f data/state.db ]; then
+      cp data/state.db "$STATE_DIR/state.db"
+      git -C "$STATE_DIR" add state.db
+      added="yes"
+    fi
+    if [ -f nagyz/data/stats.json ]; then
+      cp nagyz/data/stats.json "$STATE_DIR/nagyz_stats.json"
+      git -C "$STATE_DIR" add nagyz_stats.json
+      added="yes"
+    fi
+    if [ -z "$added" ]; then
+      echo "nothing to save"
+      rm -rf "$STATE_DIR"
+      exit 0
+    fi
     git -C "$STATE_DIR" commit -q -m "state update $(date -u +%FT%TZ)" || echo "state unchanged"
     git -C "$STATE_DIR" push -q --force "$REPO_URL" state && echo "state saved" || echo "state push failed"
     rm -rf "$STATE_DIR"
