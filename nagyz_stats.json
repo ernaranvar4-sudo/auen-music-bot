@@ -4,11 +4,11 @@
       "name": "Ernar🇰🇿￴ ￴ ￴￴￴￴￴￴ ￴￴￴ ￴￴￴￴￴ᅟᅟᅟᅟ ￴￴￴￴￴￴ ￴￴￴ ￴",
       "username": "nur_l1l",
       "first_seen": "31.12.2026",
-      "messages": 4
+      "messages": 5
     }
   },
   "daily_messages": {
-    "31.12.2026": 4
+    "31.12.2026": 5
   },
   "bot_enabled": true,
   "log": [
@@ -25,6 +25,13 @@
       "name": "Ernar🇰🇿￴ ￴ ￴￴￴￴￴￴ ￴￴￴ ￴￴￴￴￴ᅟᅟᅟᅟ ￴￴￴￴￴￴ ￴￴￴ ￴",
       "question": "He",
       "answer": "Hey! What’s on your mind? 😊"
+    },
+    {
+      "time": "31.12 20:49",
+      "user_id": 8274822081,
+      "name": "Ernar🇰🇿￴ ￴ ￴￴￴￴￴￴ ￴￴￴ ￴￴￴￴￴ᅟᅟᅟᅟ ￴￴￴￴￴￴ ￴￴￴ ￴",
+      "question": "Сәлем",
+      "answer": "Сәлем! 😊 Қалайсың?"
     }
   ],
   "message_ids": {
@@ -36,7 +43,9 @@
       951,
       952,
       953,
-      954
+      954,
+      955,
+      956
     ]
   }
 }
